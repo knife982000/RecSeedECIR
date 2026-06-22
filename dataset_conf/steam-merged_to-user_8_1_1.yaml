@@ -1,0 +1,15 @@
+USER_ID_FIELD: user_id
+ITEM_ID_FIELD: product_id
+RATING_FIELD: play_hours
+TIME_FIELD: timestamp
+load_col:
+    inter: [user_id, product_id, play_hours, timestamp]
+
+eval_args:
+  split:
+    RS: [0.8, 0.1, 0.1]
+  order: TO
+  group_by: user
+  mode:
+    valid: full
+    test: full

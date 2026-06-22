@@ -1,0 +1,8 @@
+# SASRec hyperparameter search space
+# n_heads must divide hidden_size; 2 and 4 divide 64, 128, 256
+# Grid: 3 × 2 × 2 = 12 trials
+# CE loss requires no negative sampling
+train_neg_sample_args: ~
+hidden_size: [64, 128, 256]
+n_layers: [2, 3]
+n_heads: [2, 4]

@@ -1,0 +1,17 @@
+# NeuMF hyperparameter search space
+# Grid: 3 × 3 = 9 trials
+# Pointwise BCE loss needs sampled negatives to populate LABEL_FIELD (label=0);
+# without this, training has no negatives and crashes with KeyError: 'label'.
+train_neg_sample_args:
+  distribution: uniform
+  sample_num: 1
+  alpha: 1.0
+  dynamic: False
+  candidate_num: 0
+mf_embedding_size: [32, 64, 128]
+mlp_hidden_size:
+  - [64, 32]
+  - [128, 64]
+  - [256, 128]
+
+LABEL_FIELD: label
