@@ -12,10 +12,13 @@ Diverse, Blockbuster-focused (see analyze_user_groups.py /
 https://ceur-ws.org/Vol-2440/paper4.pdf).
 
 For every (group, metric), the y-axis range (or color scale, for heatmaps)
-of each figure type is computed once across *all* segments and shared, so
-e.g. the Niche/Diverse/Blockbuster-focused seed_variability plots for the
-same experiment are visually comparable on the same scale, rather than each
-auto-scaling to its own segment's data range.
+of most figure types is computed once across *all* segments and shared, so
+e.g. the Niche/Diverse/Blockbuster-focused scatter plots for the same
+experiment are visually comparable on the same scale, rather than each
+auto-scaling to its own segment's data range. The seed_variability y-axis is
+the exception: each segment keeps the same axis *span* (the largest gap
+across segments) but centered on its own data, so a segment's values aren't
+squeezed against an edge just because another segment has a wider spread.
 
 For each (model, dataset, confname) result group, the matching user
 classification is read from user_groups/{dataset}_{confname}.json, computed
@@ -82,6 +85,7 @@ def compute_shared_ranges(seg_data_map: dict, analysis_dir: Path, group: str,
     all_cross_regret = []
     diff_vals, diff_vals_cc = [], []
     logp_vals, logp_vals_cc = [], []
+    seg_minmax = {}
 
     for segment, seg_slug in analyze_per_group.SEGMENT_SLUG.items():
         seg_data = seg_data_map.get(segment)
@@ -91,15 +95,20 @@ def compute_shared_ranges(seg_data_map: dict, analysis_dir: Path, group: str,
         if not data:
             continue
 
+        seg_vals = []
         for seeds in data.values():
             v_vals = [sv["val"] for sv in seeds.values()]
             t_vals = [sv["test"] for sv in seeds.values()]
             all_val.extend(v_vals)
             all_test.extend(t_vals)
+            seg_vals.extend(v_vals)
+            seg_vals.extend(t_vals)
             if len(v_vals) > 1:
                 all_std.append(float(np.std(v_vals)))
             if len(t_vals) > 1:
                 all_std.append(float(np.std(t_vals)))
+        if seg_vals:
+            seg_minmax[segment] = (min(seg_vals), max(seg_vals))
 
         seg_dir = analysis_dir / group / seg_slug
 
@@ -137,6 +146,18 @@ def compute_shared_ranges(seg_data_map: dict, analysis_dir: Path, group: str,
         pad = (hi - lo) * 0.05 if hi > lo else max(abs(hi), 1e-6) * 0.05
         ranges["metric_lim"] = (lo - pad, hi + pad)
 
+    if seg_minmax:
+        # Seed-variability y-axis: keep the same span (gap) across segments
+        # so they're visually comparable, but center each segment's window
+        # on its own data so values aren't squeezed against an edge.
+        max_gap = max(mx - mn for mn, mx in seg_minmax.values())
+        margin = max_gap * 0.05 if max_gap > 0 else 1e-6
+        half = max_gap / 2 + margin
+        ranges["seed_var_ylim"] = {
+            segment: ((mn + mx) / 2 - half, (mn + mx) / 2 + half)
+            for segment, (mn, mx) in seg_minmax.items()
+        }
+
     if all_std:
         hi = max(all_std)
         ranges["std_ylim"] = (0.0, hi * 1.15 if hi > 0 else 1.0)
@@ -168,7 +189,7 @@ def compute_shared_ranges(seg_data_map: dict, analysis_dir: Path, group: str,
     return ranges
 
 
-def run_segment(analysis_dir: Path, seg_data: dict, segment_path: str,
+def run_segment(analysis_dir: Path, seg_data: dict, segment: str, segment_path: str,
                  metrics: list, alpha: float, out: Path, shared_ranges: dict) -> None:
     out.mkdir(parents=True, exist_ok=True)
     labels_saved = False
@@ -186,7 +207,7 @@ def run_segment(analysis_dir: Path, seg_data: dict, segment_path: str,
             labels_saved = True
 
         r = shared_ranges.get(col, {})
-        plot.fig_seed_variability(data, col, out, ylim=r.get("metric_lim"))
+        plot.fig_seed_variability(data, col, out, ylim=r.get("seed_var_ylim", {}).get(segment))
         plot.fig_val_test_scatter(data, col, out, lim=r.get("metric_lim"))
         plot.fig_val_test_scatter_by_config(data, col, out, lim=r.get("metric_lim"))
         plot.fig_rank_correlation(analysis_dir, segment_path, col, out)
@@ -250,7 +271,7 @@ def run_result_group(results_dir: Path, analysis_dir: Path, figures_dir: Path,
             print(f"    No users (or no metric rows) in this segment, skipping.")
             continue
 
-        run_segment(analysis_dir, seg_data_map[segment], f"{group}/{slug}",
+        run_segment(analysis_dir, seg_data_map[segment], segment, f"{group}/{slug}",
                     metrics, alpha, figures_dir / group / slug, shared_ranges)
 
 
