@@ -63,7 +63,7 @@ For each ordered pair (row i, col j), over all cross-seed combinations (sᵢ, s�
 
 | Output | Meaning |
 |---|---|
-| `n_val_higher[i,j]` (a) | Combinations where $\text{mean\_val}(i, s_i) > \text{mean\_val}(j, s_j)$ |
+| `n_val_higher[i,j]` (a) | Combinations where $\text{mean val}(i, s_i) > \text{mean val}(j, s_j)$ |
 | `n_both_higher[i,j]` (b) | Combinations where val is higher AND test is higher |
 | `n_both_sig[i,j]` (c) | Combinations where Wilcoxon is significant in **both** val and test simultaneously — concordance count |
 
@@ -99,8 +99,8 @@ Computed per seed: pick the config with the highest validation score (the "chose
 | `val_score` | Its validation score |
 | `test_score_chosen` | Its test score |
 | `test_score_oracle` | Best test score achievable across all configs |
-| `absolute_regret` | $\text{oracle} - \text{chosen\_test}$ |
-| `relative_regret_pct` | $100 \times \frac{\text{oracle} - \text{chosen\_test}}{\text{oracle}}$ |
+| `absolute_regret` | $\text{oracle} - \text{chosen test}$ |
+| `relative_regret_pct` | $100 \times \frac{\text{oracle} - \text{chosen test}}{\text{oracle}}$ |
 
 ---
 
@@ -125,7 +125,7 @@ Answers: *do the top-k configs by validation overlap with the top-k by test?*
 
 Computed per seed at $k \in \{1, 3, 5\}$:
 
-$$\text{top-}k\text{\_overlap} = \frac{|\text{top-}k_\text{val} \cap \text{top-}k_\text{test}|}{k}$$
+$$\text{top-}k\text{ overlap} = \frac{|\text{top-}k_\text{val} \cap \text{top-}k_\text{test}|}{k}$$
 
 1.0 means perfect agreement; 0.0 means the two top-$k$ sets are disjoint.
 
@@ -188,7 +188,7 @@ One-sample t-test of each config's pairwise Jaccard (or AO) values against the t
 
 Shifts from a pairwise view to a per-item view across all seeds. For each item, `exposure_count` is the number of seeds in which it appears in at least one user's top-k list. Items never recommended in any seed are excluded from the table.
 
-$$\text{exposure\_rate} = \frac{\text{exposure\_count}}{n_\text{seeds}}$$
+$$\text{exposure rate} = \frac{\text{exposure count}}{n_\text{seeds}}$$
 
 | Output column | Meaning |
 |---|---|
