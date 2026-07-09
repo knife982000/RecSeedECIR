@@ -453,6 +453,45 @@ static int cmp_vidx_desc_stable(const void *a, const void *b) {
     return va->idx - vb->idx;
 }
 
+static void run_seed_rank_correlation(GroupData *g, MetricStats *ms, const int *all_seeds,
+                                       int n_all_seeds, const char *metric, const char *out_dir) {
+    char *slug = metric_slug(metric);
+    char fname[256]; snprintf(fname, sizeof(fname), "seed_rank_correlation_%s.csv", slug);
+    FILE *f = open_out(out_dir, fname);
+    fprintf(f, "seed_i,seed_j,split,spearman_rho,p_value,n_configs\n");
+
+    double *vec_i = malloc((size_t)g->n_configs * sizeof(double));
+    double *vec_j = malloc((size_t)g->n_configs * sizeof(double));
+
+    const char *split_names[2] = {"val", "test"};
+    for (int sp = 0; sp < 2; sp++) {
+        double **seed_mean = (sp == 0) ? ms->seed_val_mean : ms->seed_test_mean;
+        for (int a = 0; a < n_all_seeds; a++) {
+            int s_i = all_seeds[a];
+            for (int b = a + 1; b < n_all_seeds; b++) {
+                int s_j = all_seeds[b];
+                int n = 0;
+                for (int ci = 0; ci < g->n_configs; ci++) {
+                    int idx_i = config_find_seed(&g->configs[ci], s_i);
+                    int idx_j = config_find_seed(&g->configs[ci], s_j);
+                    if (idx_i < 0 || idx_j < 0) continue;
+                    vec_i[n] = seed_mean[ci][idx_i];
+                    vec_j[n] = seed_mean[ci][idx_j];
+                    n++;
+                }
+                if (n < 3) continue;
+                double p;
+                double rho = spearman_corr(vec_i, vec_j, n, &p);
+                fprintf(f, "%d,%d,%s,%.4f,%.17g,%d\n", s_i, s_j, split_names[sp], rho, p, n);
+            }
+        }
+    }
+
+    free(vec_i); free(vec_j);
+    fclose(f);
+    free(slug);
+}
+
 static void run_rank_correlation(GroupData *g, MetricStats *ms, const int *all_seeds,
                                   int n_all_seeds, const char *metric, const char *out_dir) {
     char *slug = metric_slug(metric);
@@ -759,6 +798,7 @@ void analyze_full_group(GroupData *g, char **metrics, int n_metrics,
 
         printf("  [4] Rank correlation / regret / topk (%s) ...\n", metric);
         run_rank_correlation(g, &ms, all_seeds, n_all_seeds, metric, out_dir);
+        run_seed_rank_correlation(g, &ms, all_seeds, n_all_seeds, metric, out_dir);
         run_regret(g, &ms, all_seeds, n_all_seeds, metric, out_dir);
         run_cross_regret(g, &ms, all_seeds, n_all_seeds, metric, out_dir);
         run_topk_overlap(g, &ms, all_seeds, n_all_seeds, metric, out_dir);

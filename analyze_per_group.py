@@ -184,6 +184,10 @@ def analyze_segment(data: dict, out: Path, label: str, metrics: list, alpha: flo
             )
             (out / f"rank_correlation_{slug}.tex").write_text(tex)
 
+        src = analyze.analysis_seed_rank_correlation(data, col)
+        if not src.empty:
+            src.to_csv(out / f"seed_rank_correlation_{slug}.csv", index=False)
+
         rg = analyze.analysis_regret(data, col)
         if not rg.empty:
             rg.to_csv(out / f"regret_{slug}.csv", index=False)

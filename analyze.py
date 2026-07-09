@@ -364,6 +364,51 @@ def analysis_rank_correlation(data: dict, col: str) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+def analysis_seed_rank_correlation(data: dict, col: str) -> pd.DataFrame:
+    """
+    For each pair of seeds (s_i, s_j) and each split, compute Spearman rank
+    correlation between the vectors of per-config mean metrics under each seed.
+    High rho means the two seeds agree on which configurations are better.
+    Only unordered pairs (s_i < s_j) are stored; the matrix is symmetric.
+    """
+    configs = sorted(data.keys())
+    all_seeds = sorted({s for cdata in data.values() for s in cdata})
+    rows = []
+
+    for split in ("val", "test"):
+        seed_means: dict = {}
+        for seed in all_seeds:
+            means = {}
+            for c in configs:
+                if seed not in data[c]:
+                    continue
+                sd = data[c][seed]
+                if split in sd and col in sd[split]:
+                    means[c] = float(sd[split][col].mean())
+            if len(means) >= 3:
+                seed_means[seed] = means
+
+        seeds = sorted(seed_means.keys())
+        for idx_i, s_i in enumerate(seeds):
+            for s_j in seeds[idx_i + 1:]:
+                common = sorted(set(seed_means[s_i]) & set(seed_means[s_j]))
+                if len(common) < 3:
+                    continue
+                vec_i = [seed_means[s_i][c] for c in common]
+                vec_j = [seed_means[s_j][c] for c in common]
+                rho, p = spearmanr(vec_i, vec_j)
+                rows.append({
+                    "seed_i":       s_i,
+                    "seed_j":       s_j,
+                    "split":        split,
+                    "spearman_rho": round(float(rho), 4),
+                    "p_value":      float(p),
+                    "n_configs":    len(common),
+                })
+
+    return pd.DataFrame(rows)
+
+
 def analysis_regret(data: dict, col: str) -> pd.DataFrame:
     """
     If you always pick the config with the best validation score, how far are you
@@ -964,6 +1009,10 @@ def run_group(results_dir: Path, analysis_dir: Path,
                 index=False,
             )
             (out / f"rank_correlation_{slug}.tex").write_text(tex)
+
+        src = analysis_seed_rank_correlation(data, col)
+        if not src.empty:
+            src.to_csv(out / f"seed_rank_correlation_{slug}.csv", index=False)
 
         rg = analysis_regret(data, col)
         if not rg.empty:

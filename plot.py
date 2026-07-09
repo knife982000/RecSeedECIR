@@ -107,8 +107,8 @@ def _save_config_labels(labels: dict, out: Path) -> None:
 
 def fig_seed_variability(data: dict, col: str, out: Path, ylim: tuple | None = None) -> None:
     """
-    For each config, plot mean metric per seed for val (blue) and test (orange).
-    Configs on x-axis; lines connect seeds; band shows ±1 std.
+    For each config, box plot of per-seed mean metric (val / test) with
+    individual seed points overlaid as a jittered strip plot.
 
     `ylim`, if given, is applied to both subplots -- lets callers (e.g.
     plot_per_group.py) share a common y-axis range across several figures
@@ -121,31 +121,35 @@ def fig_seed_variability(data: dict, col: str, out: Path, ylim: tuple | None = N
 
     fig, axes = plt.subplots(2, 1, figsize=(max(12, n_cfg * 0.5), 7), sharex=True)
     x = np.arange(n_cfg)
+    rng = np.random.default_rng(0)
 
     for ax, split, color in zip(axes, ("val", "test"), ("#2196F3", "#FF5722")):
-        means = []
-        stds  = []
+        box_data = []
         for c in configs:
             vals = [data[c][s][split] for s in all_seeds if s in data[c] and split in data[c][s]]
-            means.append(np.mean(vals) if vals else np.nan)
-            stds.append(np.std(vals)   if vals else np.nan)
-        means = np.array(means)
-        stds  = np.array(stds)
+            box_data.append(vals if vals else [np.nan])
 
-        # per-seed scatter
-        for s in all_seeds:
-            pts = [data[c][s][split] if s in data[c] and split in data[c][s] else np.nan
-                   for c in configs]
-            ax.scatter(x, pts, s=18, alpha=0.6, color=color, zorder=3)
+        rgb = mcolors.to_rgb(color)
+        ax.boxplot(
+            box_data, positions=x, widths=0.5,
+            patch_artist=True, manage_ticks=False,
+            boxprops=dict(facecolor=(*rgb, 0.25), linewidth=1.2),
+            medianprops=dict(color=color, linewidth=2),
+            whiskerprops=dict(linewidth=1.0),
+            capprops=dict(linewidth=1.0),
+            flierprops=dict(marker="", linestyle="none"),
+        )
 
-        # mean line + std band
-        ax.plot(x, means, color=color, linewidth=1.5, label="mean")
-        ax.fill_between(x, means - stds, means + stds, alpha=0.15, color=color, label="±1 std")
+        for xi, c in enumerate(configs):
+            vals = [data[c][s][split] for s in all_seeds if s in data[c] and split in data[c][s]]
+            if not vals:
+                continue
+            jitter = rng.uniform(-0.15, 0.15, size=len(vals))
+            ax.scatter(xi + jitter, vals, s=18, alpha=0.7, color=color, zorder=3)
 
         ax.set_ylabel(f"{col}\n({split})")
         ax.set_title(f"Seed variability — {split.upper()}")
         ax.grid(axis="y", linewidth=0.4, alpha=0.5)
-        ax.legend(fontsize=8)
         if ylim is not None:
             ax.set_ylim(ylim)
 
@@ -306,6 +310,55 @@ def fig_rank_correlation(analysis_dir: Path, group: str, col: str, out: Path) ->
 
     fig.tight_layout()
     fig.savefig(out / f"rank_correlation_{slug}.pdf", bbox_inches="tight")
+    plt.close(fig)
+
+
+# ── figure 3b: cross-seed rank correlation heatmap ───────────────────────────
+
+def fig_seed_rank_correlation(analysis_dir: Path, group: str, col: str, out: Path) -> None:
+    """
+    Two-panel heatmap (val / test) of Spearman rho between every pair of seeds'
+    per-config mean metric rankings. Diagonal = 1 (a seed always agrees with itself).
+    """
+    import numpy.ma as ma
+
+    slug = col.replace("@", "at")
+    df = load_csv(analysis_dir / group / f"seed_rank_correlation_{slug}.csv", index_col=None)
+    if df is None or df.empty:
+        return
+
+    all_seeds = sorted(set(df["seed_i"].astype(int)) | set(df["seed_j"].astype(int)))
+    n = len(all_seeds)
+    seed_idx = {s: i for i, s in enumerate(all_seeds)}
+    labels = [f"S{s}" for s in all_seeds]
+
+    fig, axes = plt.subplots(1, 2, figsize=(max(8, n * 1.2), max(4, n * 0.9) + 1))
+
+    for ax, split in zip(axes, ("val", "test")):
+        mat = np.full((n, n), np.nan)
+        np.fill_diagonal(mat, 1.0)
+        for _, row in df[df["split"] == split].iterrows():
+            i = seed_idx[int(row["seed_i"])]
+            j = seed_idx[int(row["seed_j"])]
+            mat[i, j] = row["spearman_rho"]
+            mat[j, i] = row["spearman_rho"]
+
+        im = ax.imshow(ma.masked_invalid(mat), aspect="auto",
+                       cmap="RdYlGn", vmin=-1, vmax=1)
+        ax.set_xticks(range(n)); ax.set_xticklabels(labels, fontsize=8)
+        ax.set_yticks(range(n)); ax.set_yticklabels(labels, fontsize=8)
+        ax.set_title(f"{split.upper()} — Spearman ρ between seed rankings")
+        plt.colorbar(im, ax=ax, fraction=0.046, pad=0.04)
+        for i in range(n):
+            for j in range(n):
+                if not np.isnan(mat[i, j]):
+                    ax.text(j, i, f"{mat[i, j]:.2f}",
+                            ha="center", va="center", fontsize=7,
+                            color="black" if abs(mat[i, j]) < 0.7 else "white")
+
+    fig.suptitle(f"Cross-seed config ranking consistency ({col})", fontsize=11)
+    fig.tight_layout()
+    fig.savefig(out / f"seed_rank_correlation_{slug}.pdf", bbox_inches="tight")
     plt.close(fig)
 
 
@@ -805,6 +858,9 @@ def run_group(results_dir: Path, analysis_dir: Path, figures_dir: Path,
 
         print(f"    rank_correlation ...")
         fig_rank_correlation(analysis_dir, group, col, out)
+
+        print(f"    seed_rank_correlation ...")
+        fig_seed_rank_correlation(analysis_dir, group, col, out)
 
         print(f"    regret ...")
         fig_regret(analysis_dir, group, col, out)
