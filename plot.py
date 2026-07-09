@@ -119,11 +119,12 @@ def fig_seed_variability(data: dict, col: str, out: Path, ylim: tuple | None = N
     all_seeds = sorted({s for cd in data.values() for s in cd})
     n_cfg = len(configs)
 
-    fig, axes = plt.subplots(2, 1, figsize=(max(12, n_cfg * 0.5), 7), sharex=True)
     x = np.arange(n_cfg)
     rng = np.random.default_rng(0)
 
-    for ax, split, color in zip(axes, ("val", "test"), ("#2196F3", "#FF5722")):
+    for split, color in zip(("val", "test"), ("#2196F3", "#FF5722")):
+        fig, ax = plt.subplots(figsize=(max(12, n_cfg * 0.5), 4))
+
         box_data = []
         for c in configs:
             vals = [data[c][s][split] for s in all_seeds if s in data[c] and split in data[c][s]]
@@ -147,20 +148,18 @@ def fig_seed_variability(data: dict, col: str, out: Path, ylim: tuple | None = N
             jitter = rng.uniform(-0.15, 0.15, size=len(vals))
             ax.scatter(xi + jitter, vals, s=18, alpha=0.7, color=color, zorder=3)
 
-        ax.set_ylabel(f"{col}\n({split})")
-        ax.set_title(f"Seed variability — {split.upper()}")
+        ax.set_ylabel(col)
+        ax.set_xlabel("Config")
+        ax.set_xticks(x)
+        ax.set_xticklabels([labels[c] for c in configs], rotation=90, fontsize=7)
+        ax.set_title(f"Per-seed mean {col} across configurations — {split.upper()}")
         ax.grid(axis="y", linewidth=0.4, alpha=0.5)
         if ylim is not None:
             ax.set_ylim(ylim)
 
-    axes[-1].set_xticks(x)
-    axes[-1].set_xticklabels([labels[c] for c in configs], rotation=90, fontsize=7)
-    axes[-1].set_xlabel("Config")
-
-    fig.suptitle(f"Per-seed mean {col} across configurations", fontsize=11)
-    fig.tight_layout()
-    fig.savefig(out / f"seed_variability_{col.replace('@','at')}.pdf", bbox_inches="tight")
-    plt.close(fig)
+        fig.tight_layout()
+        fig.savefig(out / f"seed_variability_{col.replace('@','at')}_{split}.pdf", bbox_inches="tight")
+        plt.close(fig)
 
 
 # ── figure 2: val vs test scatter ────────────────────────────────────────────
@@ -332,9 +331,7 @@ def fig_seed_rank_correlation(analysis_dir: Path, group: str, col: str, out: Pat
     seed_idx = {s: i for i, s in enumerate(all_seeds)}
     labels = [f"S{s}" for s in all_seeds]
 
-    fig, axes = plt.subplots(1, 2, figsize=(max(8, n * 1.2), max(4, n * 0.9) + 1))
-
-    for ax, split in zip(axes, ("val", "test")):
+    for split in ("val", "test"):
         mat = np.full((n, n), np.nan)
         np.fill_diagonal(mat, 1.0)
         for _, row in df[df["split"] == split].iterrows():
@@ -343,11 +340,12 @@ def fig_seed_rank_correlation(analysis_dir: Path, group: str, col: str, out: Pat
             mat[i, j] = row["spearman_rho"]
             mat[j, i] = row["spearman_rho"]
 
+        fig, ax = plt.subplots(figsize=(max(4, n * 1.2), max(4, n * 0.9)))
         im = ax.imshow(ma.masked_invalid(mat), aspect="auto",
                        cmap="RdYlGn", vmin=-1, vmax=1)
         ax.set_xticks(range(n)); ax.set_xticklabels(labels, fontsize=8)
         ax.set_yticks(range(n)); ax.set_yticklabels(labels, fontsize=8)
-        ax.set_title(f"{split.upper()} — Spearman ρ between seed rankings")
+        ax.set_title(f"Cross-seed config ranking consistency — {split.upper()} ({col})")
         plt.colorbar(im, ax=ax, fraction=0.046, pad=0.04)
         for i in range(n):
             for j in range(n):
@@ -356,10 +354,9 @@ def fig_seed_rank_correlation(analysis_dir: Path, group: str, col: str, out: Pat
                             ha="center", va="center", fontsize=7,
                             color="black" if abs(mat[i, j]) < 0.7 else "white")
 
-    fig.suptitle(f"Cross-seed config ranking consistency ({col})", fontsize=11)
-    fig.tight_layout()
-    fig.savefig(out / f"seed_rank_correlation_{slug}.pdf", bbox_inches="tight")
-    plt.close(fig)
+        fig.tight_layout()
+        fig.savefig(out / f"seed_rank_correlation_{slug}_{split}.pdf", bbox_inches="tight")
+        plt.close(fig)
 
 
 # ── figure 4: oracle regret ───────────────────────────────────────────────────
@@ -413,15 +410,15 @@ def fig_cross_regret(analysis_dir: Path, group: str, col: str, out: Path, vmax: 
         mat_vv[i, j] = row["val_val_rel_regret_pct"]
         mat_vt[i, j] = row["val_test_rel_regret_pct"]
 
+    import numpy.ma as ma
     labels = [f"S{s}" for s in all_seeds]
-    fig, axes = plt.subplots(1, 2, figsize=(10, 4))
 
-    for ax, mat, title in zip(
-        axes,
+    for mat, title, fname_suffix in zip(
         [mat_vv, mat_vt],
         ["Val→Val regret (%)", "Val→Test regret (%)"],
+        ["valval", "valtest"],
     ):
-        import numpy.ma as ma
+        fig, ax = plt.subplots(figsize=(max(5, n_seeds * 0.9), max(4, n_seeds * 0.9)))
         local_max = vmax if vmax is not None else (
             mat[~np.isnan(mat)].max() if np.any(~np.isnan(mat)) else 1.0)
         im = ax.imshow(ma.masked_invalid(mat), aspect="auto",
@@ -430,7 +427,7 @@ def fig_cross_regret(analysis_dir: Path, group: str, col: str, out: Path, vmax: 
         ax.set_yticks(range(n_seeds)); ax.set_yticklabels(labels)
         ax.set_xlabel("Eval seed ($s_{\\rm eval}$)")
         ax.set_ylabel("Selection seed ($s_{\\rm sel}$)")
-        ax.set_title(title)
+        ax.set_title(f"{title} — {col}")
         plt.colorbar(im, ax=ax, fraction=0.046, pad=0.04)
         for i in range(n_seeds):
             for j in range(n_seeds):
@@ -439,10 +436,9 @@ def fig_cross_regret(analysis_dir: Path, group: str, col: str, out: Path, vmax: 
                             ha="center", va="center", fontsize=8,
                             color="black" if mat[i, j] < local_max * 0.7 else "white")
 
-    fig.suptitle(f"Cross-seed regret ({col}) — {group}", fontsize=10)
-    fig.tight_layout()
-    fig.savefig(out / f"cross_regret_{slug}.pdf", bbox_inches="tight")
-    plt.close(fig)
+        fig.tight_layout()
+        fig.savefig(out / f"cross_regret_{slug}_{fname_suffix}.pdf", bbox_inches="tight")
+        plt.close(fig)
 
 
 # ── figure 5d: top-k overlap ─────────────────────────────────────────────────
@@ -492,12 +488,10 @@ def fig_comparison_heatmap(analysis_dir: Path, group: str,
     slug     = col.replace("@", "at")
     n_combos = n_seeds * n_seeds
 
-    fig, axes = plt.subplots(1, 2, figsize=(16, 7))
-    for ax, split in zip(axes, ("val", "test")):
+    for split in ("val", "test"):
         path = analysis_dir / group / f"comparison_{split}_row_higher_{slug}_count.csv"
         df = load_csv(path)
         if df is None:
-            ax.set_visible(False)
             continue
         configs = sorted(df.index.tolist())
         df      = df.loc[configs, configs]
@@ -505,18 +499,21 @@ def fig_comparison_heatmap(analysis_dir: Path, group: str,
         mat     = df.values.astype(float) / n_combos
         np.fill_diagonal(mat, np.nan)
 
+        fig, ax = plt.subplots(figsize=(8, 7))
         im = ax.imshow(mat, aspect="auto", cmap="YlOrRd", vmin=0, vmax=1)
         ax.set_xticks(range(len(configs)))
         ax.set_yticks(range(len(configs)))
         ax.set_xticklabels(labels, rotation=90, fontsize=6)
         ax.set_yticklabels(labels, fontsize=6)
-        ax.set_title(f"{split.upper()} — row > col\n(fraction of {n_combos} combinations)")
+        ax.set_title(
+            f"Config comparison heatmap — {split.upper()} — {col}\n"
+            f"(row > col, fraction of {n_combos} combinations)"
+        )
         plt.colorbar(im, ax=ax, fraction=0.046, pad=0.04)
 
-    fig.suptitle(f"Config comparison heatmap — {col}", fontsize=11)
-    fig.tight_layout()
-    fig.savefig(out / f"comparison_heatmap_{slug}.pdf", bbox_inches="tight")
-    plt.close(fig)
+        fig.tight_layout()
+        fig.savefig(out / f"comparison_heatmap_{slug}_{split}.pdf", bbox_inches="tight")
+        plt.close(fig)
 
 
 # ── figure 7: val→test consistency heatmap ───────────────────────────────────
