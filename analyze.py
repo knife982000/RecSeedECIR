@@ -447,10 +447,13 @@ def analysis_regret(data: dict, col: str) -> pd.DataFrame:
 def analysis_cross_regret(data: dict, col: str) -> pd.DataFrame:
     """
     Cross-seed regret: pick the best config by validation on seed s_sel,
-    then measure regret on a *different* seed s_eval — both on validation
-    (val→val) and on test (val→test).
+    then measure regret on seed s_eval — both on validation (val→val) and
+    on test (val→test).
 
-    Rows: all ordered pairs (s_sel, s_eval) with s_sel != s_eval.
+    Rows: all ordered pairs (s_sel, s_eval), including s_sel == s_eval.
+    When s_sel == s_eval, val→val regret is 0 by construction (the chosen
+    config is the val oracle on that seed); val→test regret equals the
+    standard single-seed oracle regret.
     """
     configs = sorted(data.keys())
     all_seeds = sorted({s for cdata in data.values() for s in cdata})
@@ -468,8 +471,6 @@ def analysis_cross_regret(data: dict, col: str) -> pd.DataFrame:
         chosen = max(val_sel, key=val_sel.get)
 
         for s_eval in all_seeds:
-            if s_eval == s_sel:
-                continue
             val_eval, test_eval = {}, {}
             for c in configs:
                 if s_eval not in data[c]:

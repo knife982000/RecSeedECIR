@@ -556,6 +556,8 @@ static void run_cross_regret(GroupData *g, MetricStats *ms, const int *all_seeds
     char *slug = metric_slug(metric);
     char fname[256]; snprintf(fname, sizeof(fname), "cross_regret_%s.csv", slug);
     FILE *f = open_out(out_dir, fname);
+    /* Includes s_sel == s_eval rows: val->val regret is 0 there by construction;
+     * val->test regret equals the standard single-seed oracle regret. */
     fprintf(f, "selection_seed,eval_seed,chosen_config,val_score_sel,val_score_eval,test_score_eval,"
                "val_oracle,test_oracle,val_val_abs_regret,val_test_abs_regret,"
                "val_val_rel_regret_pct,val_test_rel_regret_pct\n");
@@ -574,7 +576,6 @@ static void run_cross_regret(GroupData *g, MetricStats *ms, const int *all_seeds
 
         for (int b = 0; b < n_all_seeds; b++) {
             int s_eval = all_seeds[b];
-            if (s_eval == s_sel) continue;
             int n_val_eval = 0, n_test_eval = 0;
             double val_oracle = -INFINITY, test_oracle = -INFINITY;
             int chosen_sidx = config_find_seed(&g->configs[chosen_ci], s_eval);
