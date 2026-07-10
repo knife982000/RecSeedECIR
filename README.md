@@ -38,7 +38,7 @@ recseed.def           Singularity definition file
 ### 1. Build the container
 
 ```bash
-sudo singularity build recseed.sif recseed.def
+singularity build --fakeroot recseed.sif recseed.def
 ```
 
 The image is based on Python 3.14 and bundles RecBole, PyTorch, NumPy, pandas, and SciPy. No local installation is needed.
