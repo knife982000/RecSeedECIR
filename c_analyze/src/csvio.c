@@ -6,6 +6,55 @@
 
 #define INITIAL_CAP 1024
 
+long parse_id(const char *s) {
+    size_t len = strlen(s);
+    if (len > 0) {
+        size_t i = (s[0] == '-' || s[0] == '+') ? 1 : 0;
+        int all_digit = (i < len);
+        for (size_t j = i; j < len; j++) {
+            if (s[j] < '0' || s[j] > '9') { all_digit = 0; break; }
+        }
+        if (all_digit) {
+            char *end;
+            long v = strtol(s, &end, 10);
+            if ((size_t)(end - s) == len) return v;
+        }
+    }
+    /* FNV-1a 64-bit hash for non-numeric ids. */
+    unsigned long h = 1469598103934665603UL;
+    for (size_t j = 0; j < len; j++) {
+        h ^= (unsigned char)s[j];
+        h *= 1099511628211UL;
+    }
+    return (long)h;
+}
+
+UidRun *csv_table_build_uid_runs(const CsvTable *t, int *n_out) {
+    UidRun *runs = malloc((size_t)(t->n_rows > 0 ? t->n_rows : 1) * sizeof(UidRun));
+    int n = 0, i = 0;
+    while (i < t->n_rows) {
+        int j = i;
+        while (j + 1 < t->n_rows && t->uid[j + 1] == t->uid[i]) j++;
+        runs[n].uid = t->uid[i];
+        runs[n].start = i;
+        runs[n].len = j - i + 1;
+        n++;
+        i = j + 1;
+    }
+    *n_out = n;
+    return runs;
+}
+
+int uid_run_find(const UidRun *runs, int n, long uid) {
+    int lo = 0, hi = n - 1;
+    while (lo <= hi) {
+        int mid = (lo + hi) / 2;
+        if (runs[mid].uid == uid) return mid;
+        if (runs[mid].uid < uid) lo = mid + 1; else hi = mid - 1;
+    }
+    return -1;
+}
+
 typedef struct {
     long uid;
     double *vals;
@@ -78,7 +127,7 @@ CsvTable *csv_table_load(const char *path) {
         if (n_tokens < n_cols + 1) { free(tokens); continue; }
 
         if (n_rows >= cap) { cap *= 2; rows = realloc(rows, (size_t)cap * sizeof(RawRow)); }
-        rows[n_rows].uid = strtol(tokens[0], NULL, 10);
+        rows[n_rows].uid = parse_id(tokens[0]);
         rows[n_rows].vals = malloc((size_t)n_cols * sizeof(double));
         for (int c = 0; c < n_cols; c++) rows[n_rows].vals[c] = strtod(tokens[c + 1], NULL);
         rows[n_rows].orig_idx = n_rows;
@@ -138,9 +187,16 @@ CsvTable *csv_table_filter_users(const CsvTable *t, const long *keep, int n_keep
     int *old_to_new = malloc((size_t)t->n_rows * sizeof(int));
     int n_match = 0;
     {
+        /* t->uid may contain duplicates (sequential models emit more than
+         * one row per user_id); since it's sorted, duplicates of the same
+         * uid are contiguous, so `j` must NOT advance past a matched
+         * `sorted_keep[j]` until `i` has moved on to a strictly greater
+         * uid -- otherwise only the first of each duplicate run gets kept,
+         * silently dropping the rest (unlike pandas' boolean-mask
+         * filtering, which keeps every matching row). */
         int i = 0, j = 0;
         while (i < t->n_rows && j < n_keep) {
-            if (t->uid[i] == sorted_keep[j]) { mask[i] = 1; old_to_new[i] = n_match; n_match++; i++; j++; }
+            if (t->uid[i] == sorted_keep[j]) { mask[i] = 1; old_to_new[i] = n_match; n_match++; i++; }
             else if (t->uid[i] < sorted_keep[j]) i++;
             else j++;
         }

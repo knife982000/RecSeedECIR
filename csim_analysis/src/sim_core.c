@@ -144,26 +144,33 @@ static double average_overlap(const long *a, const long *b, int k) {
  * Item exposure: per-seed unique items → count across seeds
  * ---------------------------------------------------------------------- */
 
-static int cmp_long(const void *a, const void *b) {
-    long la = *(const long *)a, lb = *(const long *)b;
+typedef struct { long id; char str[ITEM_STR_LEN]; } ItemIdStr;
+
+static int cmp_itemidstr(const void *a, const void *b) {
+    long la = ((const ItemIdStr *)a)->id, lb = ((const ItemIdStr *)b)->id;
     return (la > lb) - (la < lb);
 }
 
-/* Build sorted unique-item array for one seed (union of all users' top-k). */
-static long *seed_unique_items(const RecsData *r, int *n_out) {
+/* Build sorted unique-item array for one seed (union of all users' top-k),
+ * keeping the original item id text (all occurrences of the same id carry
+ * the same text, so any one of them is a fine representative). */
+static ItemIdStr *seed_unique_items(const RecsData *r, int *n_out) {
     int total = r->n_users * r->k;
-    long *buf = malloc((size_t)total * sizeof(long));
-    memcpy(buf, r->items, (size_t)total * sizeof(long));
-    qsort(buf, (size_t)total, sizeof(long), cmp_long);
+    ItemIdStr *buf = malloc((size_t)total * sizeof(ItemIdStr));
+    for (int i = 0; i < total; i++) {
+        buf[i].id = r->items[i];
+        memcpy(buf[i].str, r->item_str[i], ITEM_STR_LEN);
+    }
+    qsort(buf, (size_t)total, sizeof(ItemIdStr), cmp_itemidstr);
     int n = 0;
     for (int i = 0; i < total; i++)
-        if (i == 0 || buf[i] != buf[i - 1]) buf[n++] = buf[i];
+        if (i == 0 || buf[i].id != buf[i - 1].id) buf[n++] = buf[i];
     *n_out = n;
     return buf;
 }
 
 /* Count exposures per item across n_seeds sorted unique-item arrays. */
-static ItemExposure *count_exposures(long **seed_items, int *seed_n,
+static ItemExposure *count_exposures(ItemIdStr **seed_items, int *seed_n,
                                      int n_seeds, int *n_out) {
     /* Merge-count: pick minimum across cursors. */
     int *cursors = calloc((size_t)n_seeds, sizeof(int));
@@ -175,19 +182,22 @@ static ItemExposure *count_exposures(long **seed_items, int *seed_n,
         /* Find minimum item across all cursors. */
         long minval = LONG_MAX;
         for (int s = 0; s < n_seeds; s++)
-            if (cursors[s] < seed_n[s] && seed_items[s][cursors[s]] < minval)
-                minval = seed_items[s][cursors[s]];
+            if (cursors[s] < seed_n[s] && seed_items[s][cursors[s]].id < minval)
+                minval = seed_items[s][cursors[s]].id;
         if (minval == LONG_MAX) break;
 
         int count = 0;
+        const char *str = NULL;
         for (int s = 0; s < n_seeds; s++)
-            if (cursors[s] < seed_n[s] && seed_items[s][cursors[s]] == minval) {
+            if (cursors[s] < seed_n[s] && seed_items[s][cursors[s]].id == minval) {
+                if (!str) str = seed_items[s][cursors[s]].str;
                 count++;
                 cursors[s]++;
             }
 
         if (ne >= cap) { cap *= 2; exp = realloc(exp, (size_t)cap * sizeof(ItemExposure)); }
         exp[ne].item_id        = minval;
+        memcpy(exp[ne].item_str, str, ITEM_STR_LEN);
         exp[ne].exposure_count = count;
         ne++;
     }
@@ -338,8 +348,26 @@ static int parse_perf_header(char *line, char names[][64], int max_cols) {
     return n;
 }
 
+typedef struct { long uid; double vals[MAX_METRICS]; } PerfRow;
+
+static int cmp_perfrow_uid(const void *a, const void *b) {
+    long ua = ((const PerfRow *)a)->uid, ub = ((const PerfRow *)b)->uid;
+    return (ua > ub) - (ua < ub);
+}
+
 /* Load all metrics_*_seed_*.csv (or metrics_val_*_seed_*.csv) for a config.
- * Returns grand mean per metric column (mean over seeds and users). */
+ * Matches Python's load_perf_metrics: average each metric per user (across
+ * every seed and every duplicate row for that user_id -- sequential models
+ * emit more than one row per user), THEN take the plain mean of those
+ * per-user means across users. This is a two-level mean, not a flat
+ * grand-mean over rows -- it only coincides with a flat mean when every
+ * user contributes the same row count. Ids are parsed via parse_id() (not
+ * bare strtol) since a non-numeric user_id (e.g. Amazon customer-id
+ * strings) would otherwise desync the raw pointer-walk field parser. */
+static int cmp_str_(const void *a, const void *b) {
+    return strcmp(*(char *const *)a, *(char *const *)b);
+}
+
 static int load_perf_means(const char *config_dir, const char *split,
                             char names[][64], double *means, int max_cols) {
     DIR *d = opendir(config_dir);
@@ -348,20 +376,36 @@ static int load_perf_means(const char *config_dir, const char *split,
     const char *prefix  = (strcmp(split, "val") == 0) ? "metrics_val_" : "metrics_";
     const char *exclude = "metrics_val_";
 
-    double sums[MAX_METRICS] = {0};
-    long   total_rows = 0;
-    int    n_cols = 0;
-    int    header_parsed = 0;
-
+    /* Collect matching filenames and sort them, so seed files are summed
+     * in the same order as Python's sorted(config_dir.glob(...)) --
+     * floating-point addition isn't associative, and readdir()'s
+     * filesystem-dependent order can otherwise flip the last bit or two
+     * of a per-config mean, which matters when two configs' means are
+     * this close together (this changes their relative rank, and hence
+     * downstream Spearman correlations -- see git history for a concrete
+     * repro). */
+    int fcap = 32, n_files = 0;
+    char **fnames = malloc((size_t)fcap * sizeof(char *));
     struct dirent *ent;
     while ((ent = readdir(d)) != NULL) {
         const char *fn = ent->d_name;
         if (strncmp(fn, prefix, strlen(prefix)) != 0) continue;
         if (strcmp(split, "test") == 0 && strncmp(fn, exclude, strlen(exclude)) == 0) continue;
         if (!strstr(fn, "_seed_") || !strstr(fn, ".csv")) continue;
+        if (n_files >= fcap) { fcap *= 2; fnames = realloc(fnames, (size_t)fcap * sizeof(char *)); }
+        fnames[n_files++] = strdup(fn);
+    }
+    closedir(d);
+    qsort(fnames, (size_t)n_files, sizeof(char *), cmp_str_);
 
+    int    n_cols = 0;
+    int    header_parsed = 0;
+    size_t cap = 4096, n = 0;
+    PerfRow *rows = malloc(cap * sizeof(PerfRow));
+
+    for (int fi = 0; fi < n_files; fi++) {
         char fpath[4096];
-        snprintf(fpath, sizeof(fpath), "%s/%s", config_dir, fn);
+        snprintf(fpath, sizeof(fpath), "%s/%s", config_dir, fnames[fi]);
         FILE *f = fopen(fpath, "r");
         if (!f) continue;
 
@@ -371,6 +415,7 @@ static int load_perf_means(const char *config_dir, const char *split,
         if (!header_parsed) {
             char hdr[4096];
             strncpy(hdr, line, sizeof(hdr) - 1);
+            hdr[sizeof(hdr) - 1] = '\0';
             n_cols = parse_perf_header(hdr, names, max_cols);
             header_parsed = 1;
         }
@@ -378,23 +423,77 @@ static int load_perf_means(const char *config_dir, const char *split,
         while (fgets(line, sizeof(line), f)) {
             line[strcspn(line, "\r\n")] = '\0';
             if (!line[0]) continue;
-            char *p = line, *end;
-            strtol(p, &end, 10);  /* skip user_id */
-            p = end;
-            for (int c = 0; c < n_cols; c++) {
-                if (*p == ',') p++;
-                double v = strtod(p, &end);
-                sums[c] += v;
-                p = end;
+            if (n >= cap) { cap *= 2; rows = realloc(rows, cap * sizeof(PerfRow)); }
+
+            char *save = NULL;
+            char *tok = strtok_r(line, ",", &save);
+            if (!tok) continue;
+            rows[n].uid = parse_id(tok);
+            int c = 0;
+            for (tok = strtok_r(NULL, ",", &save); tok && c < n_cols; tok = strtok_r(NULL, ",", &save)) {
+                rows[n].vals[c++] = strtod(tok, NULL);
             }
-            total_rows++;
+            for (; c < n_cols; c++) rows[n].vals[c] = 0.0;
+            n++;
         }
         fclose(f);
     }
-    closedir(d);
+    for (int fi = 0; fi < n_files; fi++) free(fnames[fi]);
+    free(fnames);
 
-    if (total_rows == 0) return 0;
-    for (int c = 0; c < n_cols; c++) means[c] = sums[c] / (double)total_rows;
+    if (n == 0) { free(rows); return 0; }
+
+    qsort(rows, n, sizeof(PerfRow), cmp_perfrow_uid);
+
+    /* First pass: count distinct users and the largest per-user row count,
+     * to size buffers for the second pass. */
+    int n_users = 0;
+    size_t max_cnt = 1;
+    {
+        size_t i = 0;
+        while (i < n) {
+            size_t j = i;
+            while (j + 1 < n && rows[j + 1].uid == rows[i].uid) j++;
+            if (j - i + 1 > max_cnt) max_cnt = j - i + 1;
+            n_users++;
+            i = j + 1;
+        }
+    }
+    if (n_users == 0) { free(rows); return 0; }
+
+    /* Two-level mean, using the SAME summation algorithms pandas does, not
+     * naive `+=`: pandas_groupby_mean for the inner per-user mean (matches
+     * `.groupby(level=0).mean()`) and npy_mean (numpy's pairwise/cascade
+     * summation) for the outer mean-of-means (matches plain `.mean()` on
+     * the resulting Series). Naive summation here produces last-bit
+     * differences from pandas that can flip which of two near-tied
+     * configs ranks higher -- and Spearman correlation (perf_corr_*.csv)
+     * is sensitive to exactly that. */
+    double **user_means = malloc((size_t)n_cols * sizeof(double *));
+    for (int c = 0; c < n_cols; c++) user_means[c] = malloc((size_t)n_users * sizeof(double));
+    double *scratch = malloc(max_cnt * sizeof(double));
+
+    int ui = 0;
+    size_t i = 0;
+    while (i < n) {
+        size_t j = i;
+        while (j + 1 < n && rows[j + 1].uid == rows[i].uid) j++;
+        int cnt = (int)(j - i + 1);
+        for (int c = 0; c < n_cols; c++) {
+            for (size_t r = i; r <= j; r++) scratch[r - i] = rows[r].vals[c];
+            user_means[c][ui] = pandas_groupby_mean(scratch, cnt);
+        }
+        ui++;
+        i = j + 1;
+    }
+    free(scratch);
+    free(rows);
+
+    for (int c = 0; c < n_cols; c++) {
+        means[c] = npy_mean(user_means[c], n_users);
+        free(user_means[c]);
+    }
+    free(user_means);
     return n_cols;
 }
 
@@ -504,8 +603,8 @@ void analyze_config_split(const char *group_dir, const char *config_name,
     }
 
     /* Item exposure per seed → count across seeds. */
-    long **seed_items = malloc((size_t)n_loaded * sizeof(long *));
-    int  *seed_n      = malloc((size_t)n_loaded * sizeof(int));
+    ItemIdStr **seed_items = malloc((size_t)n_loaded * sizeof(ItemIdStr *));
+    int        *seed_n     = malloc((size_t)n_loaded * sizeof(int));
     for (int s = 0; s < n_loaded; s++)
         seed_items[s] = seed_unique_items(rdata[s], &seed_n[s]);
 
@@ -564,6 +663,11 @@ void analyze_config_split(const char *group_dir, const char *config_name,
     res->pairs   = pairs;
     res->n_pairs = n_pairs;
     res->n_seeds = n_loaded;
+    /* Store the raw requested k (not eff_k): Python's random_baseline() uses
+     * the CLI k verbatim, unconditionally -- jaccard_at_k/average_overlap
+     * there just slice a[:k] (a no-op if the list is shorter), it never
+     * reduces k itself the way eff_k does here. */
+    res->k       = k;
     res->items   = exp;
     res->n_items = n_exp;
     res->n_items_seen = n_exp;
@@ -627,6 +731,10 @@ static void write_summary(ConfigResult *results, int n_configs,
     fclose(f);
 }
 
+static int cmp_itemexposure_str(const void *a, const void *b) {
+    return strcmp(((const ItemExposure *)a)->item_str, ((const ItemExposure *)b)->item_str);
+}
+
 /* Write item_stability_{split}.csv */
 static void write_item_stability(ConfigResult *results, int n_configs,
                                   const char *out_dir, const char *split) {
@@ -638,14 +746,25 @@ static void write_item_stability(ConfigResult *results, int n_configs,
     for (int ci = 0; ci < n_configs; ci++) {
         const ConfigResult *r = &results[ci];
         if (!r->valid) continue;
+
+        /* Python's item_counts dict is keyed by the raw item id STRING, and
+         * rows are written in sorted(item_counts.items()) order -- i.e.
+         * lexicographic string order, not numeric. Sort a copy here so
+         * output matches (r->items itself stays id-sorted for the O(log n)
+         * lookups elsewhere). */
+        ItemExposure *sorted = malloc((size_t)r->n_items * sizeof(ItemExposure));
+        memcpy(sorted, r->items, (size_t)r->n_items * sizeof(ItemExposure));
+        qsort(sorted, (size_t)r->n_items, sizeof(ItemExposure), cmp_itemexposure_str);
+
         for (int i = 0; i < r->n_items; i++) {
-            fprintf(f, "%s,%ld,%d,%d,%.17g\n",
+            fprintf(f, "%s,%s,%d,%d,%.17g\n",
                     r->name,
-                    r->items[i].item_id,
-                    r->items[i].exposure_count,
+                    sorted[i].item_str,
+                    sorted[i].exposure_count,
                     r->n_seeds,
-                    (double)r->items[i].exposure_count / r->n_seeds);
+                    (double)sorted[i].exposure_count / r->n_seeds);
         }
+        free(sorted);
     }
     fclose(f);
 }
@@ -663,50 +782,25 @@ static void write_stats(ConfigResult *results, int n_configs,
                    "jaccard_delta,jaccard_t,jaccard_p,"
                    "random_ao_baseline,observed_ao_mean,ao_delta,ao_t,ao_p\n");
 
+        /* Random baseline: matches analyze_group() in sim_analysis.py, which
+         * computes ONE n_items estimate per (group, split) -- the max
+         * n_items_seen across ALL configs -- and applies the resulting
+         * baseline to every config's row, rather than a baseline that
+         * varies per config's own (smaller) n_items_seen. */
+        int k = 10;
+        int n_items_seen_any = 0;
+        for (int ci = 0; ci < n_configs; ci++) {
+            if (!results[ci].valid) continue;
+            k = results[ci].k;
+            if (results[ci].n_items_seen > n_items_seen_any) n_items_seen_any = results[ci].n_items_seen;
+        }
+        int N = (n_items_seen_any > k) ? n_items_seen_any : k + 1;
+        double ej = (double)k / (2.0 * N - k);
+        double ea = (double)(k + 1) / (2.0 * N);
+
         for (int ci = 0; ci < n_configs; ci++) {
             const ConfigResult *r = &results[ci];
             if (!r->valid) continue;
-
-            /* Random baseline: use n_items_seen as catalog size proxy. */
-            int N = r->n_items_seen;
-            int k = r->n_seeds > 0 ? r->pairs[0].n_users > 0 ? 10 : 10 : 10;
-            /* Infer k from pairwise data: impossible without storing it.
-             * We'll extract it from the item exposure: all users get k items,
-             * but we don't store k in ConfigResult.  Fall back to the global k.
-             * (We'll pass it via a global; simpler: store in ConfigResult). */
-            /* k is stored in RecsData but not forwarded.  We'll estimate
-             * from pairwise n_users but that's unrelated.
-             * Actually we need k here — let's just use 10 as default for now
-             * and pass the actual k through a field. */
-            /* This is handled by the caller setting res->n_seeds = n_loaded
-             * which we use to infer but k isn't stored.  We'll fix by adding
-             * a k field to ConfigResult in the header.  For now store in items. */
-            /* WORKAROUND: compute n_items_seen / n_seeds ≈ k * n_users / n_seeds
-             * but that's wrong.  Better: we'll just use the global k arg.
-             * Since we can't access it here, we'll compute it from item exposure:
-             * max exposure_count is n_seeds, so k = n_items_seen / n_users is
-             * also wrong.  The real fix is to store k in ConfigResult.
-             * For this first version we'll just use N as-is and note
-             * k is passed in from analyze_config_split. */
-
-            /* Actually: E[Jaccard] = k/(2N-k).  N here is n_items_seen which
-             * is different from catalog size.  The Python uses n_items_seen
-             * as the catalog size proxy too ("Use n_items_seen as catalog size
-             * proxy if we don't have a better estimate").  And k is the list
-             * depth stored globally.  We need k in this function. */
-            /* For now we'll compute k from items data differently — we store
-             * it in ConfigResult so let's just add the field assignment.
-             * The cleanest fix: we already set n_seeds, let's also set a
-             * stored_k field.  But that requires header change.
-             * Quick fix: pass k as parameter. */
-            /* I'll refactor to pass k through ConfigResult by storing it. */
-            /* Since I don't want to break the function signature yet, I'll
-             * estimate: if N > 0 and n_seeds > 0, use whatever k is from
-             * the first pair's data, which we don't have.  Let's just use 10
-             * as hard-coded default — the Python also defaults k=10. */
-            (void)k;
-            double ej = (N > 0) ? 10.0 / (2.0 * N - 10.0) : 0.0;
-            double ea = (N > 0) ? 11.0 / (2.0 * N) : 0.0;
 
             double jacc_vals[MAX_PAIRS], ao_vals[MAX_PAIRS];
             for (int p = 0; p < r->n_pairs; p++) {

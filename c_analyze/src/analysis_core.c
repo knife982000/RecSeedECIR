@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
+#include <limits.h>
 #include <pthread.h>
 
 #include "csvio.h"
@@ -24,40 +25,69 @@ typedef struct { long *uid; double *val; int n; } Series;
 
 static void series_free(Series *s) { if (!s) return; free(s->uid); free(s->val); }
 
-static int bsearch_uid(const long *arr, int n, long target) {
-    int lo = 0, hi = n - 1;
-    while (lo <= hi) {
-        int mid = (lo + hi) / 2;
-        if (arr[mid] == target) return mid;
-        if (arr[mid] < target) lo = mid + 1; else hi = mid - 1;
-    }
-    return -1;
-}
-
 /* Per-user mean across all seeds for one config/split/metric, i.e.
- * pd.concat(per-seed series).groupby(level=0).mean(). */
+ * pd.concat(per-seed series).groupby(level=0).mean(). A user_id can appear
+ * more than once per seed's CSV (sequential models like BERT4Rec/SASRec
+ * emit one row per evaluation window, not one row per user), so this
+ * averages over every individual instance from every seed for that user
+ * -- not just one arbitrary occurrence -- exactly matching pandas'
+ * groupby(level=0).mean() over the concatenated (possibly duplicate-
+ * indexed) per-seed series. The output has one row per user_id in the
+ * UNION of all seeds' uids (matching pd.concat's union semantics), not
+ * per raw row. */
 static Series user_mean_over_seeds(ConfigEntry *ce, int use_val, const char *metric) {
     Series out = {0};
     if (ce->n_seeds == 0) return out;
-    CsvTable *canon = use_val ? ce->seeds[0].val : ce->seeds[0].test;
 
-    out.n = canon->n_rows;
-    out.uid = malloc((size_t)out.n * sizeof(long));
-    out.val = malloc((size_t)out.n * sizeof(double));
+    CsvTable **tabs = malloc((size_t)ce->n_seeds * sizeof(CsvTable *));
+    UidRun **runs = malloc((size_t)ce->n_seeds * sizeof(UidRun *));
+    int *n_runs = malloc((size_t)ce->n_seeds * sizeof(int));
+    int *mcols = malloc((size_t)ce->n_seeds * sizeof(int));
+    for (int s = 0; s < ce->n_seeds; s++) {
+        tabs[s] = use_val ? ce->seeds[s].val : ce->seeds[s].test;
+        runs[s] = csv_table_build_uid_runs(tabs[s], &n_runs[s]);
+        mcols[s] = csv_table_find_col(tabs[s], metric);
+    }
 
-    double *buf = malloc((size_t)ce->n_seeds * sizeof(double));
-    for (int i = 0; i < out.n; i++) {
-        long uid = canon->uid[i];
+    /* Union of unique uids across all seeds (k-way merge over each seed's
+     * sorted unique-uid run list). */
+    int *idx = calloc((size_t)ce->n_seeds, sizeof(int));
+    int cap = 1024, n = 0;
+    long *union_uid = malloc((size_t)cap * sizeof(long));
+    for (;;) {
+        long minval = LONG_MAX;
+        for (int s = 0; s < ce->n_seeds; s++)
+            if (idx[s] < n_runs[s] && runs[s][idx[s]].uid < minval) minval = runs[s][idx[s]].uid;
+        if (minval == LONG_MAX) break;
+        if (n >= cap) { cap *= 2; union_uid = realloc(union_uid, (size_t)cap * sizeof(long)); }
+        union_uid[n++] = minval;
+        for (int s = 0; s < ce->n_seeds; s++)
+            if (idx[s] < n_runs[s] && runs[s][idx[s]].uid == minval) idx[s]++;
+    }
+    free(idx);
+
+    out.n = n;
+    out.uid = malloc((size_t)n * sizeof(long));
+    out.val = malloc((size_t)n * sizeof(double));
+
+    int buf_cap = 256;
+    double *buf = malloc((size_t)buf_cap * sizeof(double));
+    for (int i = 0; i < n; i++) {
+        long uid = union_uid[i];
         int cnt = 0;
         for (int s = 0; s < ce->n_seeds; s++) {
-            CsvTable *tab = use_val ? ce->seeds[s].val : ce->seeds[s].test;
-            int mcol = csv_table_find_col(tab, metric);
-            if (mcol < 0) continue;
-            int idx = bsearch_uid(tab->uid, tab->n_rows, uid);
-            if (idx < 0) continue;
-            double v = tab->col[mcol][idx];
-            if (isnan(v)) continue;
-            buf[cnt++] = v;
+            if (mcols[s] < 0) continue;
+            int r = uid_run_find(runs[s], n_runs[s], uid);
+            if (r < 0) continue;
+            int start = runs[s][r].start, len = runs[s][r].len;
+            if (cnt + len > buf_cap) {
+                while (cnt + len > buf_cap) buf_cap *= 2;
+                buf = realloc(buf, (size_t)buf_cap * sizeof(double));
+            }
+            for (int o = 0; o < len; o++) {
+                double v = tabs[s]->col[mcols[s]][start + o];
+                if (!isnan(v)) buf[cnt++] = v;
+            }
         }
         out.uid[i] = uid;
         /* matches pandas pd.concat(seed_series).groupby(level=0).mean(),
@@ -66,6 +96,9 @@ static Series user_mean_over_seeds(ConfigEntry *ce, int use_val, const char *met
         out.val[i] = (cnt > 0) ? pandas_groupby_mean(buf, cnt) : NAN;
     }
     free(buf);
+    free(union_uid);
+    for (int s = 0; s < ce->n_seeds; s++) free(runs[s]);
+    free(runs); free(n_runs); free(mcols); free(tabs);
     return out;
 }
 
@@ -173,6 +206,19 @@ static char *metric_slug(const char *metric) {
 
 /* ───────────────────────── 1. seed consistency ───────────────────── */
 
+/* Friedman test: does per-user metric distribution differ across seeds?
+ * A user_id can appear more than once per seed's CSV (sequential models
+ * like BERT4Rec/SASRec emit one row per evaluation window, not one row
+ * per user); Python's version (analyze.py:analysis_seed_consistency)
+ * reports the *unique*-user count via pandas Index.intersection (which
+ * dedups even though the underlying indices have duplicates) but still
+ * feeds every individual instance into friedmanchisquare via
+ * `series.loc[common]`, relying on every seed having the same number of
+ * instances for each common user so that instances line up positionally.
+ * This mirrors that: n_users in the output is the unique-user count, but
+ * the statistic is computed over every (user, instance) pair, matched
+ * per-user by run position across seeds (using the per-user minimum
+ * instance count across seeds, in case of a mismatch). */
 static void run_seed_consistency(GroupData *g, char **metrics, int n_metrics,
                                   double alpha, const char *out_dir) {
     FILE *f = open_out(out_dir, "seed_consistency.csv");
@@ -180,58 +226,96 @@ static void run_seed_consistency(GroupData *g, char **metrics, int n_metrics,
 
     for (int ci = 0; ci < g->n_configs; ci++) {
         ConfigEntry *ce = &g->configs[ci];
+        if (ce->n_seeds < 2) continue;
+
         for (int sp = 0; sp < 2; sp++) {  /* 0=val, 1=test */
             const char *split_name = sp == 0 ? "val" : "test";
+
+            CsvTable **tabs = malloc((size_t)ce->n_seeds * sizeof(CsvTable *));
+            UidRun **runs = malloc((size_t)ce->n_seeds * sizeof(UidRun *));
+            int *n_runs = malloc((size_t)ce->n_seeds * sizeof(int));
+            for (int s = 0; s < ce->n_seeds; s++) {
+                tabs[s] = sp == 0 ? ce->seeds[s].val : ce->seeds[s].test;
+                runs[s] = csv_table_build_uid_runs(tabs[s], &n_runs[s]);
+            }
+
+            /* Unique-uid intersection across all seeds (ascending) --
+             * matches pandas Index.intersection's dedup behaviour. */
+            long *common = malloc((size_t)(n_runs[0] > 0 ? n_runs[0] : 1) * sizeof(long));
+            int n_common = 0;
+            for (int i = 0; i < n_runs[0]; i++) common[n_common++] = runs[0][i].uid;
+            for (int s = 1; s < ce->n_seeds && n_common > 0; s++) {
+                long *next = malloc((size_t)n_common * sizeof(long));
+                int i = 0, j = 0, k = 0;
+                while (i < n_common && j < n_runs[s]) {
+                    if (common[i] == runs[s][j].uid) { next[k++] = common[i]; i++; j++; }
+                    else if (common[i] < runs[s][j].uid) i++;
+                    else j++;
+                }
+                free(common);
+                common = next;
+                n_common = k;
+            }
+
             for (int m = 0; m < n_metrics; m++) {
                 const char *metric = metrics[m];
-                if (ce->n_seeds < 2) continue;
+                if (n_common < 2) continue;
 
-                int mcol0 = csv_table_find_col(sp == 0 ? ce->seeds[0].val : ce->seeds[0].test, metric);
-                if (mcol0 < 0) continue;
-
-                /* common uid set across all seeds for this split */
-                CsvTable *t0 = sp == 0 ? ce->seeds[0].val : ce->seeds[0].test;
-                long *common = malloc((size_t)t0->n_rows * sizeof(long));
-                memcpy(common, t0->uid, (size_t)t0->n_rows * sizeof(long));
-                int n_common = t0->n_rows;
-                for (int s = 1; s < ce->n_seeds; s++) {
-                    CsvTable *ts = sp == 0 ? ce->seeds[s].val : ce->seeds[s].test;
-                    long *next = malloc((size_t)((n_common < ts->n_rows) ? n_common : ts->n_rows) * sizeof(long));
-                    int i = 0, j = 0, k = 0;
-                    while (i < n_common && j < ts->n_rows) {
-                        if (common[i] == ts->uid[j]) { next[k++] = common[i]; i++; j++; }
-                        else if (common[i] < ts->uid[j]) i++;
-                        else j++;
-                    }
-                    free(common);
-                    common = next;
-                    n_common = k;
-                }
-                if (n_common < 2) { free(common); continue; }
-
-                double **blocks = malloc((size_t)n_common * sizeof(double *));
-                for (int i = 0; i < n_common; i++) blocks[i] = malloc((size_t)ce->n_seeds * sizeof(double));
-
+                int *mcol = malloc((size_t)ce->n_seeds * sizeof(int));
+                int ok = 1;
                 for (int s = 0; s < ce->n_seeds; s++) {
-                    CsvTable *ts = sp == 0 ? ce->seeds[s].val : ce->seeds[s].test;
-                    int mcol = csv_table_find_col(ts, metric);
-                    int p = 0;
-                    for (int i = 0; i < n_common; i++) {
-                        while (ts->uid[p] != common[i]) p++;
-                        blocks[i][s] = ts->col[mcol][p];
+                    mcol[s] = csv_table_find_col(tabs[s], metric);
+                    if (mcol[s] < 0) ok = 0;
+                }
+                if (!ok) { free(mcol); continue; }
+
+                /* Per-common-user instance count: min across seeds, so a
+                 * per-seed mismatch can't read out of bounds. */
+                int *lens = malloc((size_t)n_common * sizeof(int));
+                int **starts = malloc((size_t)ce->n_seeds * sizeof(int *));
+                for (int s = 0; s < ce->n_seeds; s++) starts[s] = malloc((size_t)n_common * sizeof(int));
+                long total_blocks = 0;
+                for (int u = 0; u < n_common; u++) {
+                    int L = INT_MAX;
+                    for (int s = 0; s < ce->n_seeds; s++) {
+                        int r = uid_run_find(runs[s], n_runs[s], common[u]);
+                        starts[s][u] = runs[s][r].start;
+                        if (runs[s][r].len < L) L = runs[s][r].len;
+                    }
+                    lens[u] = L;
+                    total_blocks += L;
+                }
+
+                double **blocks = malloc((size_t)total_blocks * sizeof(double *));
+                int bi = 0;
+                for (int u = 0; u < n_common; u++) {
+                    for (int o = 0; o < lens[u]; o++) {
+                        blocks[bi] = malloc((size_t)ce->n_seeds * sizeof(double));
+                        for (int s = 0; s < ce->n_seeds; s++)
+                            blocks[bi][s] = tabs[s]->col[mcol[s]][starts[s][u] + o];
+                        bi++;
                     }
                 }
 
                 double pval;
-                double chi2 = friedman_test(blocks, n_common, ce->n_seeds, &pval);
+                double chi2 = friedman_test(blocks, (int)total_blocks, ce->n_seeds, &pval);
                 fprintf(f, "%s,%s,%s,%d,%d,%.4f,%.17g,%s\n",
                         ce->name, split_name, metric, ce->n_seeds, n_common,
                         chi2, pval, (pval < alpha) ? "True" : "False");
 
-                for (int i = 0; i < n_common; i++) free(blocks[i]);
+                for (int i = 0; i < total_blocks; i++) free(blocks[i]);
                 free(blocks);
-                free(common);
+                for (int s = 0; s < ce->n_seeds; s++) free(starts[s]);
+                free(starts);
+                free(lens);
+                free(mcol);
             }
+
+            free(common);
+            for (int s = 0; s < ce->n_seeds; s++) free(runs[s]);
+            free(runs);
+            free(n_runs);
+            free(tabs);
         }
     }
     fclose(f);

@@ -56,7 +56,7 @@ static long *collect_segment_uids(JsonValue *users_obj, const char *label, int *
         if (!group || group->type != JSON_STRING) continue;
         if (strcmp(group->u.string, label) != 0) continue;
         if (n >= cap) { cap *= 2; uids = realloc(uids, (size_t)cap * sizeof(long)); }
-        uids[n++] = strtol(users_obj->u.object.keys[i], NULL, 10);
+        uids[n++] = parse_id(users_obj->u.object.keys[i]);
     }
     *n_out = n;
     return uids;

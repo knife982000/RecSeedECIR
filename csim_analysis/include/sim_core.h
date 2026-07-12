@@ -1,6 +1,8 @@
 #ifndef SIM_CORE_H
 #define SIM_CORE_H
 
+#include "recsio.h"  /* ITEM_STR_LEN */
+
 #define MAX_SEEDS   64
 #define MAX_PAIRS   2016   /* C(64,2) */
 #define MAX_METRICS 32
@@ -16,7 +18,8 @@ typedef struct {
 
 /* Per-item exposure entry */
 typedef struct {
-    long item_id;
+    long item_id;                   /* parse_id() value, for matching only */
+    char item_str[ITEM_STR_LEN];    /* original item id text, for output */
     int  exposure_count;
 } ItemExposure;
 
@@ -34,6 +37,8 @@ typedef struct {
     /* summary aggregates (across pairs) */
     double jacc_mean, jacc_std, jacc_min, jacc_max;
     double ao_mean,   ao_std,   ao_min,   ao_max;
+
+    int    k;  /* recommendation list depth used for this config's analysis */
 
     /* item stability summary */
     int    n_items_seen;

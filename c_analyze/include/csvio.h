@@ -1,6 +1,17 @@
 #ifndef CSVIO_H
 #define CSVIO_H
 
+#include <stddef.h>
+
+/* Parses a raw CSV/JSON identifier token into a stable long: if the token
+ * is a pure base-10 integer it is parsed as such (bit-for-bit identical to
+ * plain strtol for numeric-id datasets like ml-1m); otherwise (e.g. Amazon
+ * customer-id / ASIN strings, which start with a letter) it is hashed with
+ * FNV-1a into a 64-bit value instead of silently collapsing to 0. The
+ * result is only ever used for equality/ordering (grouping, set
+ * intersection) -- ids are never printed back out from this value. */
+long parse_id(const char *s);
+
 /* A loaded metrics_*.csv / metrics_val_*.csv table: rows sorted ascending
  * by user id, values stored column-major (one array per metric column). */
 typedef struct {
@@ -32,5 +43,20 @@ int csv_table_find_col(const CsvTable *t, const char *name);
 /* Restrict `t` to rows whose uid is in the sorted array `keep` (length
  * n_keep). Returns a newly allocated CsvTable (caller frees). */
 CsvTable *csv_table_filter_users(const CsvTable *t, const long *keep, int n_keep);
+
+/* One contiguous run of equal-uid rows in a uid-sorted CsvTable (or any
+ * other uid-sorted long array): rows [start, start+len) all share `uid`.
+ * Used to handle datasets where a user_id appears more than once per file
+ * (e.g. sequential models emitting multiple evaluation windows per user). */
+typedef struct { long uid; int start; int len; } UidRun;
+
+/* Groups `t`'s rows (which are sorted ascending by uid) into contiguous
+ * per-uid runs. Returns a newly allocated array of length *n_out, sorted
+ * ascending by uid (caller frees). */
+UidRun *csv_table_build_uid_runs(const CsvTable *t, int *n_out);
+
+/* Binary search for `uid` in a UidRun array sorted ascending by uid.
+ * Returns the index into `runs`, or -1 if not found. */
+int uid_run_find(const UidRun *runs, int n, long uid);
 
 #endif
