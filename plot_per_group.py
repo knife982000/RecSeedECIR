@@ -190,7 +190,8 @@ def compute_shared_ranges(seg_data_map: dict, analysis_dir: Path, group: str,
 
 
 def run_segment(analysis_dir: Path, seg_data: dict, segment: str, segment_path: str,
-                 metrics: list, alpha: float, out: Path, shared_ranges: dict) -> None:
+                 metrics: list, alpha: float, out: Path, shared_ranges: dict,
+                 model: str, dataset: str) -> None:
     out.mkdir(parents=True, exist_ok=True)
     labels_saved = False
 
@@ -207,23 +208,27 @@ def run_segment(analysis_dir: Path, seg_data: dict, segment: str, segment_path: 
             labels_saved = True
 
         r = shared_ranges.get(col, {})
-        plot.fig_seed_variability(data, col, out, ylim=r.get("seed_var_ylim", {}).get(segment))
-        plot.fig_val_test_scatter(data, col, out, lim=r.get("metric_lim"))
-        plot.fig_val_test_scatter_by_config(data, col, out, lim=r.get("metric_lim"))
-        plot.fig_rank_correlation(analysis_dir, segment_path, col, out)
-        plot.fig_regret(analysis_dir, segment_path, col, out, ylim=r.get("regret_ylim"))
-        plot.fig_cross_regret(analysis_dir, segment_path, col, out, vmax=r.get("cross_regret_vmax"))
-        plot.fig_topk_overlap(analysis_dir, segment_path, col, out)
-        plot.fig_comparison_heatmap(analysis_dir, segment_path, col, n_seeds, out)
-        plot.fig_cross_split_heatmap(analysis_dir, segment_path, col, out)
-        plot.fig_std_summary(data, col, out, ylim=r.get("std_ylim"))
-        plot.fig_pairwise_scatter(analysis_dir, segment_path, col, out, lim=r.get("pairwise_lim"))
-        plot.fig_pairwise_scatter_cross_config(analysis_dir, segment_path, col, out,
+        plot.fig_seed_variability(data, col, out, model, dataset,
+                                   ylim=r.get("seed_var_ylim", {}).get(segment))
+        plot.fig_val_test_scatter(data, col, out, model, dataset, lim=r.get("metric_lim"))
+        plot.fig_val_test_scatter_by_config(data, col, out, model, dataset, lim=r.get("metric_lim"))
+        plot.fig_rank_correlation(analysis_dir, segment_path, col, out, model, dataset)
+        plot.fig_seed_rank_correlation(analysis_dir, segment_path, col, out, model, dataset)
+        plot.fig_regret(analysis_dir, segment_path, col, out, model, dataset, ylim=r.get("regret_ylim"))
+        plot.fig_cross_regret(analysis_dir, segment_path, col, out, model, dataset,
+                               vmax=r.get("cross_regret_vmax"))
+        plot.fig_topk_overlap(analysis_dir, segment_path, col, out, model, dataset)
+        plot.fig_comparison_heatmap(analysis_dir, segment_path, col, n_seeds, out, model, dataset)
+        plot.fig_cross_split_heatmap(analysis_dir, segment_path, col, out, model, dataset)
+        plot.fig_std_summary(data, col, out, model, dataset, ylim=r.get("std_ylim"))
+        plot.fig_pairwise_scatter(analysis_dir, segment_path, col, out, model, dataset,
+                                   lim=r.get("pairwise_lim"))
+        plot.fig_pairwise_scatter_cross_config(analysis_dir, segment_path, col, out, model, dataset,
                                                 lim=r.get("pairwise_cc_lim"))
-        plot.fig_pairwise_pvalue_scatter(analysis_dir, segment_path, col, alpha, out,
+        plot.fig_pairwise_pvalue_scatter(analysis_dir, segment_path, col, alpha, out, model, dataset,
                                           lim=r.get("pvalue_lim"))
         plot.fig_pairwise_pvalue_scatter_cross_config(analysis_dir, segment_path, col, alpha, out,
-                                                       lim=r.get("pvalue_cc_lim"))
+                                                       model, dataset, lim=r.get("pvalue_cc_lim"))
 
     print(f"    Saved to: {out}/")
 
@@ -272,7 +277,8 @@ def run_result_group(results_dir: Path, analysis_dir: Path, figures_dir: Path,
             continue
 
         run_segment(analysis_dir, seg_data_map[segment], segment, f"{group}/{slug}",
-                    metrics, alpha, figures_dir / group / slug, shared_ranges)
+                    metrics, alpha, figures_dir / group / slug, shared_ranges,
+                    model, dsname)
 
 
 def main() -> int:

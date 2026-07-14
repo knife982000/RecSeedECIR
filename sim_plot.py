@@ -24,6 +24,7 @@ Usage (inside the container, after sim_analysis.py has run):
 """
 
 import argparse
+import re
 import sys
 from pathlib import Path
 
@@ -52,18 +53,74 @@ def _short_label(config: str, max_len: int = 18) -> str:
     return config if len(config) <= max_len else config[:max_len - 1] + "…"
 
 
+def _split_group_name(name: str) -> tuple:
+    """'{model}_{dataset}_{confname}' -> (model, dataset)."""
+    parts = name.split("_", 1)
+    if len(parts) < 2:
+        return name, ""
+    return parts[0], parts[1].split("_")[0]
+
+
+def _stylize_dataset(dataset: str) -> str:
+    """'ml-1m' -> 'ML-1M', 'steam-merged' -> 'Steam', 'Amazon-All-Beauty' -> 'Amazon'."""
+    low = dataset.lower()
+    if low.startswith("ml-"):
+        return "ML-" + dataset.split("-", 1)[1].upper()
+    if low.endswith("-merged"):
+        return dataset.rsplit("-", 1)[0].capitalize()
+    if "-" in dataset:
+        return dataset.split("-", 1)[0].capitalize()
+    return dataset.capitalize()
+
+
+def _add_model_dataset_title(ax, model: str, dataset: str) -> None:
+    """Append the (model, dataset) this plot covers as a second title line."""
+    tag = f"Model: {model}  |  Dataset: {_stylize_dataset(dataset)}"
+    current = ax.get_title()
+    ax.set_title(f"{current}\n{tag}" if current else tag)
+
+
+_CONFIG_PREFIX_OVERRIDES = {"mfemb": "MFEmb", "mlp": "MLP"}
+
+
+def _stylize_config(config: str, sep: str = "\n") -> str:
+    """'hid128_l3_h4' -> 'Hid 128\\nL 3\\nH 4' (each underscore becomes `sep`).
+
+    Each token is split into its leading letters and the remainder (a number,
+    or a dims string like "128x64"): the letters are capitalised (first
+    letter upper, rest unchanged) and followed by a space then the remainder,
+    e.g. hid128 -> "Hid 128", l3 -> "L 3". A few known model-specific
+    prefixes are special-cased (mfemb -> MFEmb, mlp -> MLP) rather than just
+    capitalised, e.g. mfemb128 -> "MFEmb 128", mlp128x64 -> "MLP 128;64"
+    ("x" between numbers becomes ";").
+    """
+    parts = []
+    for token in config.split("_"):
+        m = re.match(r"^([a-zA-Z]+)(.*)$", token)
+        if not m:
+            parts.append(token.capitalize())
+            continue
+        letters, rest = m.groups()
+        rest = re.sub(r"(\d)x(\d)", r"\1;\2", rest)
+        letters_out = _CONFIG_PREFIX_OVERRIDES.get(letters.lower(),
+                                                     f"{letters[0].upper()}{letters[1:]}")
+        parts.append(f"{letters_out} {rest}" if rest else letters_out)
+    return sep.join(parts)
+
+
 # ---------------------------------------------------------------------------
 # Figure 1 — agreement bar chart
 # ---------------------------------------------------------------------------
 
-def fig_agreement_bars(summary: pd.DataFrame, split: str, out: Path) -> None:
+def fig_agreement_bars(summary: pd.DataFrame, split: str, out: Path,
+                        model: str, dataset: str) -> None:
     """Horizontal bar chart of mean Jaccard and AO per config, sorted by Jaccard."""
     df = summary.dropna(subset=["mean_jaccard_mean", "mean_ao_mean"]).copy()
     if df.empty:
         return
     df = df.sort_values("mean_jaccard_mean")
 
-    labels = [_short_label(c) for c in df["config"]]
+    labels = [_stylize_config(c, sep=" ") for c in df["config"]]
     x = np.arange(len(df))
     width = 0.38
 
@@ -85,6 +142,7 @@ def fig_agreement_bars(summary: pd.DataFrame, split: str, out: Path) -> None:
     ax.set_xlim(0, 1)
     ax.axvline(0, color="black", linewidth=0.5)
     ax.legend(loc="lower right")
+    _add_model_dataset_title(ax, model, dataset)
     fig.tight_layout()
     fig.savefig(out / f"agreement_bars_{split}.pdf", bbox_inches="tight")
     plt.close(fig)
@@ -153,7 +211,7 @@ def fig_perf_vs_agreement(summary: pd.DataFrame, perf_corr: pd.DataFrame,
 
 def fig_perf_vs_agreement_from_files(summary: pd.DataFrame, sim_dir: Path,
                                       group: str, split: str, out: Path,
-                                      results_dir: Path) -> None:
+                                      results_dir: Path, model: str, dataset: str) -> None:
     """Load per-config perf means from metrics CSVs and draw scatter."""
     perf_corr = _load(sim_dir / group / f"perf_corr_{split}.csv")
     if perf_corr is None or perf_corr.empty:
@@ -225,7 +283,10 @@ def fig_perf_vs_agreement_from_files(summary: pd.DataFrame, sim_dir: Path,
     for idx in range(len(metrics), nrows * ncols):
         axes[idx // ncols][idx % ncols].set_visible(False)
 
-    fig.suptitle(f"Performance vs cross-seed agreement — {split}", fontsize=11)
+    fig.suptitle(
+        f"Performance vs cross-seed agreement — {split}\n"
+        f"Model: {model}  |  Dataset: {_stylize_dataset(dataset)}",
+        fontsize=11)
     fig.tight_layout()
     fig.savefig(out / f"perf_vs_agreement_{split}.pdf", bbox_inches="tight")
     plt.close(fig)
@@ -235,7 +296,8 @@ def fig_perf_vs_agreement_from_files(summary: pd.DataFrame, sim_dir: Path,
 # Figure 3 — item exposure stacked bar
 # ---------------------------------------------------------------------------
 
-def fig_item_exposure(item_stab: pd.DataFrame, split: str, out: Path) -> None:
+def fig_item_exposure(item_stab: pd.DataFrame, split: str, out: Path,
+                       model: str, dataset: str) -> None:
     """Stacked bar: for each config, # items with exposure count 1..n_seeds."""
     if item_stab is None or item_stab.empty:
         return
@@ -268,6 +330,7 @@ def fig_item_exposure(item_stab: pd.DataFrame, split: str, out: Path) -> None:
     ax.set_title(f"Item exposure stability — {split}\n"
                  f"(green = always recommended, red = seen in only 1 seed)")
     ax.legend(loc="upper right", fontsize=8)
+    _add_model_dataset_title(ax, model, dataset)
     fig.tight_layout()
     fig.savefig(out / f"item_exposure_{split}.pdf", bbox_inches="tight")
     plt.close(fig)
@@ -277,7 +340,8 @@ def fig_item_exposure(item_stab: pd.DataFrame, split: str, out: Path) -> None:
 # Figure 4 — seed × seed Jaccard heatmap
 # ---------------------------------------------------------------------------
 
-def fig_seed_heatmap(pairwise: pd.DataFrame, split: str, out: Path) -> None:
+def fig_seed_heatmap(pairwise: pd.DataFrame, split: str, out: Path,
+                      model: str, dataset: str) -> None:
     """Seeds × seeds heatmap of mean pairwise Jaccard averaged across configs."""
     if pairwise is None or pairwise.empty:
         return
@@ -306,6 +370,7 @@ def fig_seed_heatmap(pairwise: pd.DataFrame, split: str, out: Path) -> None:
                         fontsize=8, color="black" if mat[i, j] < 0.7 else "white")
     plt.colorbar(im, ax=ax, fraction=0.046, pad=0.04)
     ax.set_title(f"Mean pairwise Jaccard across seed pairs\n(averaged over all configs) — {split}")
+    _add_model_dataset_title(ax, model, dataset)
     fig.tight_layout()
     fig.savefig(out / f"seed_heatmap_{split}.pdf", bbox_inches="tight")
     plt.close(fig)
@@ -316,6 +381,7 @@ def fig_seed_heatmap(pairwise: pd.DataFrame, split: str, out: Path) -> None:
 # ---------------------------------------------------------------------------
 
 def plot_group(sim_dir: Path, results_dir: Path, figures_dir: Path, group: str) -> None:
+    model, dataset = _split_group_name(group)
     out = figures_dir / group
     out.mkdir(parents=True, exist_ok=True)
 
@@ -329,16 +395,16 @@ def plot_group(sim_dir: Path, results_dir: Path, figures_dir: Path, group: str) 
             print("no summary CSV, skipping.")
             continue
 
-        fig_agreement_bars(summary, split, out)
+        fig_agreement_bars(summary, split, out, model, dataset)
         print("bars", end=" ", flush=True)
 
-        fig_perf_vs_agreement_from_files(summary, sim_dir, group, split, out, results_dir)
+        fig_perf_vs_agreement_from_files(summary, sim_dir, group, split, out, results_dir, model, dataset)
         print("perf_scatter", end=" ", flush=True)
 
-        fig_item_exposure(item_stab, split, out)
+        fig_item_exposure(item_stab, split, out, model, dataset)
         print("exposure", end=" ", flush=True)
 
-        fig_seed_heatmap(pairwise, split, out)
+        fig_seed_heatmap(pairwise, split, out, model, dataset)
         print("heatmap")
 
     print(f"    Saved to: {out}/")

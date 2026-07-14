@@ -103,9 +103,65 @@ def _save_config_labels(labels: dict, out: Path) -> None:
         json.dump(ordered, f, indent=2)
 
 
+def _split_group_name(name: str) -> tuple:
+    """'{model}_{dataset}_{confname}' -> (model, dataset)."""
+    parts = name.split("_", 1)
+    if len(parts) < 2:
+        return name, ""
+    return parts[0], parts[1].split("_")[0]
+
+
+def _stylize_dataset(dataset: str) -> str:
+    """'ml-1m' -> 'ML-1M', 'steam-merged' -> 'Steam', 'Amazon-All-Beauty' -> 'Amazon'."""
+    low = dataset.lower()
+    if low.startswith("ml-"):
+        return "ML-" + dataset.split("-", 1)[1].upper()
+    if low.endswith("-merged"):
+        return dataset.rsplit("-", 1)[0].capitalize()
+    if "-" in dataset:
+        return dataset.split("-", 1)[0].capitalize()
+    return dataset.capitalize()
+
+
+def _add_model_dataset_title(ax, model: str, dataset: str) -> None:
+    """Append the (model, dataset) this plot covers as a second title line."""
+    tag = f"Model: {model}  |  Dataset: {_stylize_dataset(dataset)}"
+    current = ax.get_title()
+    ax.set_title(f"{current}\n{tag}" if current else tag)
+
+
+_CONFIG_PREFIX_OVERRIDES = {"mfemb": "MFEmb", "mlp": "MLP"}
+
+
+def _stylize_config(config: str, sep: str = "\n") -> str:
+    """'hid128_l3_h4' -> 'Hid 128\\nL 3\\nH 4' (each underscore becomes `sep`).
+
+    Each token is split into its leading letters and the remainder (a number,
+    or a dims string like "128x64"): the letters are capitalised (first
+    letter upper, rest unchanged) and followed by a space then the remainder,
+    e.g. hid128 -> "Hid 128", l3 -> "L 3". A few known model-specific
+    prefixes are special-cased (mfemb -> MFEmb, mlp -> MLP) rather than just
+    capitalised, e.g. mfemb128 -> "MFEmb 128", mlp128x64 -> "MLP 128;64"
+    ("x" between numbers becomes ";").
+    """
+    parts = []
+    for token in config.split("_"):
+        m = re.match(r"^([a-zA-Z]+)(.*)$", token)
+        if not m:
+            parts.append(token.capitalize())
+            continue
+        letters, rest = m.groups()
+        rest = re.sub(r"(\d)x(\d)", r"\1;\2", rest)
+        letters_out = _CONFIG_PREFIX_OVERRIDES.get(letters.lower(),
+                                                     f"{letters[0].upper()}{letters[1:]}")
+        parts.append(f"{letters_out} {rest}" if rest else letters_out)
+    return sep.join(parts)
+
+
 # ── figure 1: seed variability ───────────────────────────────────────────────
 
-def fig_seed_variability(data: dict, col: str, out: Path, ylim: tuple | None = None) -> None:
+def fig_seed_variability(data: dict, col: str, out: Path, model: str, dataset: str,
+                          ylim: tuple | None = None) -> None:
     """
     For each config, box plot of per-seed mean metric (val / test) with
     individual seed points overlaid as a jittered strip plot.
@@ -115,7 +171,7 @@ def fig_seed_variability(data: dict, col: str, out: Path, ylim: tuple | None = N
     instead of each auto-scaling independently.
     """
     configs = sorted(data.keys())
-    labels  = _config_labels(configs)
+    labels  = {c: _stylize_config(c) for c in configs}
     all_seeds = sorted({s for cd in data.values() for s in cd})
     n_cfg = len(configs)
 
@@ -151,12 +207,13 @@ def fig_seed_variability(data: dict, col: str, out: Path, ylim: tuple | None = N
         ax.set_ylabel(col)
         ax.set_xlabel("Config")
         ax.set_xticks(x)
-        ax.set_xticklabels([labels[c] for c in configs], rotation=90, fontsize=7)
+        ax.set_xticklabels([labels[c] for c in configs], rotation=0, fontsize=7, ha="center")
         ax.set_title(f"Per-seed mean {col} across configurations — {split.upper()}")
         ax.grid(axis="y", linewidth=0.4, alpha=0.5)
         if ylim is not None:
             ax.set_ylim(ylim)
 
+        _add_model_dataset_title(ax, model, dataset)
         fig.tight_layout()
         fig.savefig(out / f"seed_variability_{col.replace('@','at')}_{split}.pdf", bbox_inches="tight")
         plt.close(fig)
@@ -164,7 +221,8 @@ def fig_seed_variability(data: dict, col: str, out: Path, ylim: tuple | None = N
 
 # ── figure 2: val vs test scatter ────────────────────────────────────────────
 
-def fig_val_test_scatter(data: dict, col: str, out: Path, lim: tuple | None = None) -> None:
+def fig_val_test_scatter(data: dict, col: str, out: Path, model: str, dataset: str,
+                          lim: tuple | None = None) -> None:
     """
     Scatter: x = mean val metric, y = mean test metric.
     One point per (config, seed).  Color = seed, marker = seed index.
@@ -214,6 +272,7 @@ def fig_val_test_scatter(data: dict, col: str, out: Path, lim: tuple | None = No
     ax.legend(fontsize=8, ncol=2)
     ax.grid(linewidth=0.4, alpha=0.5)
 
+    _add_model_dataset_title(ax, model, dataset)
     fig.tight_layout()
     fig.savefig(out / f"val_test_scatter_{col.replace('@','at')}.pdf", bbox_inches="tight")
     plt.close(fig)
@@ -221,7 +280,8 @@ def fig_val_test_scatter(data: dict, col: str, out: Path, lim: tuple | None = No
 
 # ── figure 2b: val vs test scatter — colour by config ────────────────────────
 
-def fig_val_test_scatter_by_config(data: dict, col: str, out: Path, lim: tuple | None = None) -> None:
+def fig_val_test_scatter_by_config(data: dict, col: str, out: Path, model: str, dataset: str,
+                                    lim: tuple | None = None) -> None:
     """
     Scatter: x = mean val metric, y = mean test metric.
     One point per (config, seed).  Color = config, marker = config index.
@@ -276,6 +336,7 @@ def fig_val_test_scatter_by_config(data: dict, col: str, out: Path, lim: tuple |
     ax.legend(fontsize=6, ncol=ncol, loc="lower right")
     ax.grid(linewidth=0.4, alpha=0.5)
 
+    _add_model_dataset_title(ax, model, dataset)
     fig.tight_layout()
     fig.savefig(out / f"val_test_scatter_by_config_{col.replace('@','at')}.pdf",
                 bbox_inches="tight")
@@ -284,7 +345,8 @@ def fig_val_test_scatter_by_config(data: dict, col: str, out: Path, lim: tuple |
 
 # ── figure 3: rank correlation ────────────────────────────────────────────────
 
-def fig_rank_correlation(analysis_dir: Path, group: str, col: str, out: Path) -> None:
+def fig_rank_correlation(analysis_dir: Path, group: str, col: str, out: Path,
+                          model: str, dataset: str) -> None:
     slug = col.replace("@", "at")
     df = load_csv(analysis_dir / group / f"rank_correlation_{slug}.csv")
     if df is None or df.empty:
@@ -307,6 +369,7 @@ def fig_rank_correlation(analysis_dir: Path, group: str, col: str, out: Path) ->
         ax.text(bar.get_x() + bar.get_width() / 2, v + 0.02, f"{v:.2f}",
                 ha="center", va="bottom", fontsize=8)
 
+    _add_model_dataset_title(ax, model, dataset)
     fig.tight_layout()
     fig.savefig(out / f"rank_correlation_{slug}.pdf", bbox_inches="tight")
     plt.close(fig)
@@ -314,7 +377,8 @@ def fig_rank_correlation(analysis_dir: Path, group: str, col: str, out: Path) ->
 
 # ── figure 3b: cross-seed rank correlation heatmap ───────────────────────────
 
-def fig_seed_rank_correlation(analysis_dir: Path, group: str, col: str, out: Path) -> None:
+def fig_seed_rank_correlation(analysis_dir: Path, group: str, col: str, out: Path,
+                               model: str, dataset: str) -> None:
     """
     Two-panel heatmap (val / test) of Spearman rho between every pair of seeds'
     per-config mean metric rankings. Diagonal = 1 (a seed always agrees with itself).
@@ -354,6 +418,7 @@ def fig_seed_rank_correlation(analysis_dir: Path, group: str, col: str, out: Pat
                             ha="center", va="center", fontsize=7,
                             color="black" if abs(mat[i, j]) < 0.7 else "white")
 
+        _add_model_dataset_title(ax, model, dataset)
         fig.tight_layout()
         fig.savefig(out / f"seed_rank_correlation_{slug}_{split}.pdf", bbox_inches="tight")
         plt.close(fig)
@@ -361,7 +426,8 @@ def fig_seed_rank_correlation(analysis_dir: Path, group: str, col: str, out: Pat
 
 # ── figure 4: oracle regret ───────────────────────────────────────────────────
 
-def fig_regret(analysis_dir: Path, group: str, col: str, out: Path, ylim: tuple | None = None) -> None:
+def fig_regret(analysis_dir: Path, group: str, col: str, out: Path,
+               model: str, dataset: str, ylim: tuple | None = None) -> None:
     slug = col.replace("@", "at")
     df = load_csv(analysis_dir / group / f"regret_{slug}.csv")
     if df is None or df.empty:
@@ -384,6 +450,7 @@ def fig_regret(analysis_dir: Path, group: str, col: str, out: Path, ylim: tuple 
         ax.text(bar.get_x() + bar.get_width() / 2, v + 0.1, f"{v:.1f}%",
                 ha="center", va="bottom", fontsize=8)
 
+    _add_model_dataset_title(ax, model, dataset)
     fig.tight_layout()
     fig.savefig(out / f"regret_{slug}.pdf", bbox_inches="tight")
     plt.close(fig)
@@ -391,7 +458,8 @@ def fig_regret(analysis_dir: Path, group: str, col: str, out: Path, ylim: tuple 
 
 # ── figure 5b: cross-seed regret ─────────────────────────────────────────────
 
-def fig_cross_regret(analysis_dir: Path, group: str, col: str, out: Path, vmax: float | None = None) -> None:
+def fig_cross_regret(analysis_dir: Path, group: str, col: str, out: Path,
+                      model: str, dataset: str, vmax: float | None = None) -> None:
     slug = col.replace("@", "at")
     df = load_csv(analysis_dir / group / f"cross_regret_{slug}.csv", index_col=None)
     if df is None or df.empty:
@@ -436,6 +504,7 @@ def fig_cross_regret(analysis_dir: Path, group: str, col: str, out: Path, vmax: 
                             ha="center", va="center", fontsize=8,
                             color="black" if mat[i, j] < local_max * 0.7 else "white")
 
+        _add_model_dataset_title(ax, model, dataset)
         fig.tight_layout()
         fig.savefig(out / f"cross_regret_{slug}_{fname_suffix}.pdf", bbox_inches="tight")
         plt.close(fig)
@@ -443,7 +512,8 @@ def fig_cross_regret(analysis_dir: Path, group: str, col: str, out: Path, vmax: 
 
 # ── figure 5d: top-k overlap ─────────────────────────────────────────────────
 
-def fig_topk_overlap(analysis_dir: Path, group: str, col: str, out: Path) -> None:
+def fig_topk_overlap(analysis_dir: Path, group: str, col: str, out: Path,
+                      model: str, dataset: str) -> None:
     slug = col.replace("@", "at")
     df = load_csv(analysis_dir / group / f"topk_overlap_{slug}.csv")
     if df is None or df.empty:
@@ -473,6 +543,7 @@ def fig_topk_overlap(analysis_dir: Path, group: str, col: str, out: Path) -> Non
     ax.legend(fontsize=8)
     ax.grid(axis="y", linewidth=0.4, alpha=0.5)
 
+    _add_model_dataset_title(ax, model, dataset)
     fig.tight_layout()
     fig.savefig(out / f"topk_overlap_{slug}.pdf", bbox_inches="tight")
     plt.close(fig)
@@ -481,7 +552,8 @@ def fig_topk_overlap(analysis_dir: Path, group: str, col: str, out: Path) -> Non
 # ── figure 6: comparison heatmap ─────────────────────────────────────────────
 
 def fig_comparison_heatmap(analysis_dir: Path, group: str,
-                           col: str, n_seeds: int, out: Path) -> None:
+                           col: str, n_seeds: int, out: Path,
+                           model: str, dataset: str) -> None:
     """
     Two-panel heatmap (val / test) of fraction of combinations row > col.
     """
@@ -511,6 +583,7 @@ def fig_comparison_heatmap(analysis_dir: Path, group: str,
         )
         plt.colorbar(im, ax=ax, fraction=0.046, pad=0.04)
 
+        _add_model_dataset_title(ax, model, dataset)
         fig.tight_layout()
         fig.savefig(out / f"comparison_heatmap_{slug}_{split}.pdf", bbox_inches="tight")
         plt.close(fig)
@@ -519,7 +592,7 @@ def fig_comparison_heatmap(analysis_dir: Path, group: str,
 # ── figure 7: val→test consistency heatmap ───────────────────────────────────
 
 def fig_cross_split_heatmap(analysis_dir: Path, group: str,
-                            col: str, out: Path) -> None:
+                            col: str, out: Path, model: str, dataset: str) -> None:
     """
     Heatmap of P(test agrees | val row > col) = n_both_higher / n_val_higher.
     """
@@ -549,6 +622,7 @@ def fig_cross_split_heatmap(analysis_dir: Path, group: str,
     )
     plt.colorbar(im, ax=ax, fraction=0.046, pad=0.04)
 
+    _add_model_dataset_title(ax, model, dataset)
     fig.tight_layout()
     fig.savefig(out / f"cross_split_consistency_{slug}.pdf", bbox_inches="tight")
     plt.close(fig)
@@ -556,7 +630,8 @@ def fig_cross_split_heatmap(analysis_dir: Path, group: str,
 
 # ── figure 8: seed variability summary (std across configs) ──────────────────
 
-def fig_std_summary(data: dict, col: str, out: Path, ylim: tuple | None = None) -> None:
+def fig_std_summary(data: dict, col: str, out: Path, model: str, dataset: str,
+                     ylim: tuple | None = None) -> None:
     """
     For each config, std of per-seed mean metric (val and test).
     Shows which configurations are most/least sensitive to seed choice.
@@ -588,6 +663,7 @@ def fig_std_summary(data: dict, col: str, out: Path, ylim: tuple | None = None) 
     if ylim is not None:
         ax.set_ylim(ylim)
 
+    _add_model_dataset_title(ax, model, dataset)
     fig.tight_layout()
     fig.savefig(out / f"seed_std_summary_{col.replace('@','at')}.pdf", bbox_inches="tight")
     plt.close(fig)
@@ -595,7 +671,8 @@ def fig_std_summary(data: dict, col: str, out: Path, ylim: tuple | None = None) 
 
 # ── figure 9: pairwise instance scatter ──────────────────────────────────────
 
-def fig_pairwise_scatter(analysis_dir: Path, group: str, col: str, out: Path, lim: tuple | None = None) -> None:
+def fig_pairwise_scatter(analysis_dir: Path, group: str, col: str, out: Path,
+                          model: str, dataset: str, lim: tuple | None = None) -> None:
     """
     Scatter of val_diff vs test_diff for all ordered (inst1, inst2) pairs.
     Colour by significance category: both sig (green), val-only (blue),
@@ -643,6 +720,7 @@ def fig_pairwise_scatter(analysis_dir: Path, group: str, col: str, out: Path, li
             transform=ax.transAxes, va="top", ha="left", fontsize=7,
             bbox=dict(boxstyle="round,pad=0.3", facecolor="white", alpha=0.8))
 
+    _add_model_dataset_title(ax, model, dataset)
     fig.tight_layout()
     fig.savefig(out / f"pairwise_scatter_{slug}.pdf", bbox_inches="tight")
     plt.close(fig)
@@ -651,7 +729,8 @@ def fig_pairwise_scatter(analysis_dir: Path, group: str, col: str, out: Path, li
 # ── figure 10: pairwise scatter — cross-config pairs only ────────────────────
 
 def fig_pairwise_scatter_cross_config(analysis_dir: Path, group: str,
-                                      col: str, out: Path, lim: tuple | None = None) -> None:
+                                      col: str, out: Path, model: str, dataset: str,
+                                      lim: tuple | None = None) -> None:
     """
     Same layout as fig_pairwise_scatter but restricted to conf1 != conf2.
     Plots all seed combinations for each cross-config pair.
@@ -707,6 +786,7 @@ def fig_pairwise_scatter_cross_config(analysis_dir: Path, group: str,
             transform=ax.transAxes, va="top", ha="left", fontsize=7,
             bbox=dict(boxstyle="round,pad=0.3", facecolor="white", alpha=0.8))
 
+    _add_model_dataset_title(ax, model, dataset)
     fig.tight_layout()
     fig.savefig(out / f"pairwise_scatter_cross_config_{slug}.pdf", bbox_inches="tight")
     plt.close(fig)
@@ -716,6 +796,7 @@ def fig_pairwise_scatter_cross_config(analysis_dir: Path, group: str,
 
 def _fig_pairwise_pvalue_impl(df: pd.DataFrame, col: str, alpha: float,
                                out: Path, fname: str, title_extra: str,
+                               model: str, dataset: str,
                                lim: tuple | None = None) -> None:
     """
     Scatter of log10(p_val) vs log10(p_test) for each instance pair.
@@ -787,6 +868,7 @@ def _fig_pairwise_pvalue_impl(df: pd.DataFrame, col: str, alpha: float,
             transform=ax.transAxes, va="bottom", ha="right", fontsize=7,
             bbox=dict(boxstyle="round,pad=0.3", facecolor="white", alpha=0.8))
 
+    _add_model_dataset_title(ax, model, dataset)
     fig.tight_layout()
     fig.savefig(out / fname, bbox_inches="tight")
     plt.close(fig)
@@ -794,6 +876,7 @@ def _fig_pairwise_pvalue_impl(df: pd.DataFrame, col: str, alpha: float,
 
 def fig_pairwise_pvalue_scatter(analysis_dir: Path, group: str,
                                  col: str, alpha: float, out: Path,
+                                 model: str, dataset: str,
                                  lim: tuple | None = None) -> None:
     """P-value scatter for all unordered pairs."""
     slug = col.replace("@", "at")
@@ -801,11 +884,13 @@ def fig_pairwise_pvalue_scatter(analysis_dir: Path, group: str,
     if df is None or df.empty:
         return
     _fig_pairwise_pvalue_impl(df, col, alpha, out,
-                               f"pairwise_pvalue_scatter_{slug}.pdf", "", lim=lim)
+                               f"pairwise_pvalue_scatter_{slug}.pdf", "",
+                               model, dataset, lim=lim)
 
 
 def fig_pairwise_pvalue_scatter_cross_config(analysis_dir: Path, group: str,
                                               col: str, alpha: float, out: Path,
+                                              model: str, dataset: str,
                                               lim: tuple | None = None) -> None:
     """P-value scatter restricted to conf1 != conf2."""
     slug = col.replace("@", "at")
@@ -817,7 +902,8 @@ def fig_pairwise_pvalue_scatter_cross_config(analysis_dir: Path, group: str,
         return
     _fig_pairwise_pvalue_impl(df, col, alpha, out,
                                f"pairwise_pvalue_scatter_cross_config_{slug}.pdf",
-                               "conf1 ≠ conf2, all seed combinations", lim=lim)
+                               "conf1 ≠ conf2, all seed combinations",
+                               model, dataset, lim=lim)
 
 
 # ── orchestration ─────────────────────────────────────────────────────────────
@@ -828,6 +914,7 @@ def run_group(results_dir: Path, analysis_dir: Path, figures_dir: Path,
     print(f"  Figures: {group}")
     print(f"{'='*60}")
 
+    model, dataset = _split_group_name(group)
     out = figures_dir / group
     out.mkdir(parents=True, exist_ok=True)
 
@@ -845,49 +932,49 @@ def run_group(results_dir: Path, analysis_dir: Path, figures_dir: Path,
             labels_saved = True
 
         print(f"    seed_variability ...")
-        fig_seed_variability(data, col, out)
+        fig_seed_variability(data, col, out, model, dataset)
 
         print(f"    val_test_scatter ...")
-        fig_val_test_scatter(data, col, out)
+        fig_val_test_scatter(data, col, out, model, dataset)
 
         print(f"    val_test_scatter_by_config ...")
-        fig_val_test_scatter_by_config(data, col, out)
+        fig_val_test_scatter_by_config(data, col, out, model, dataset)
 
         print(f"    rank_correlation ...")
-        fig_rank_correlation(analysis_dir, group, col, out)
+        fig_rank_correlation(analysis_dir, group, col, out, model, dataset)
 
         print(f"    seed_rank_correlation ...")
-        fig_seed_rank_correlation(analysis_dir, group, col, out)
+        fig_seed_rank_correlation(analysis_dir, group, col, out, model, dataset)
 
         print(f"    regret ...")
-        fig_regret(analysis_dir, group, col, out)
+        fig_regret(analysis_dir, group, col, out, model, dataset)
 
         print(f"    cross_regret ...")
-        fig_cross_regret(analysis_dir, group, col, out)
+        fig_cross_regret(analysis_dir, group, col, out, model, dataset)
 
         print(f"    topk_overlap ...")
-        fig_topk_overlap(analysis_dir, group, col, out)
+        fig_topk_overlap(analysis_dir, group, col, out, model, dataset)
 
         print(f"    comparison_heatmap ...")
-        fig_comparison_heatmap(analysis_dir, group, col, n_seeds, out)
+        fig_comparison_heatmap(analysis_dir, group, col, n_seeds, out, model, dataset)
 
         print(f"    cross_split_consistency ...")
-        fig_cross_split_heatmap(analysis_dir, group, col, out)
+        fig_cross_split_heatmap(analysis_dir, group, col, out, model, dataset)
 
         print(f"    seed_std_summary ...")
-        fig_std_summary(data, col, out)
+        fig_std_summary(data, col, out, model, dataset)
 
         print(f"    pairwise_scatter ...")
-        fig_pairwise_scatter(analysis_dir, group, col, out)
+        fig_pairwise_scatter(analysis_dir, group, col, out, model, dataset)
 
         print(f"    pairwise_scatter_cross_config ...")
-        fig_pairwise_scatter_cross_config(analysis_dir, group, col, out)
+        fig_pairwise_scatter_cross_config(analysis_dir, group, col, out, model, dataset)
 
         print(f"    pairwise_pvalue_scatter ...")
-        fig_pairwise_pvalue_scatter(analysis_dir, group, col, alpha, out)
+        fig_pairwise_pvalue_scatter(analysis_dir, group, col, alpha, out, model, dataset)
 
         print(f"    pairwise_pvalue_scatter_cross_config ...")
-        fig_pairwise_pvalue_scatter_cross_config(analysis_dir, group, col, alpha, out)
+        fig_pairwise_pvalue_scatter_cross_config(analysis_dir, group, col, alpha, out, model, dataset)
 
     print(f"  Saved to: {out}/")
 
