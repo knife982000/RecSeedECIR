@@ -50,7 +50,6 @@ Place RecBole-format dataset folders under `dataset/`:
 | Folder | Dataset |
 |---|---|
 | `ml-1m` | MovieLens 1M |
-| `ml-20m` | MovieLens 20M |
 | `Amazon-All-Beauty` | Amazon All Beauty |
 | `steam-merged` | Steam (game interactions) |
 
