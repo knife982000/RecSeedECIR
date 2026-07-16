@@ -12,24 +12,26 @@ Statistical tests (Wilcoxon, Friedman) then determine whether observed metric di
 ## Repository structure
 
 ```
-dataset/                Raw RecBole-format datasets (.inter / .item / .user)
-dataset_conf/           RecBole YAML configs per dataset (split strategy, eval protocol)
-model_hyper/            Hyperparameter grid search spaces per model (lists of values)
-config/                 Generated per-trial configs (output of gen_configs.py, git-ignored)
-supplementary_results/  Relevant results for the paper.
+dataset/                      Raw RecBole-format datasets (.inter / .item / .user)
+dataset_conf/                 RecBole YAML configs per dataset (split strategy, eval protocol)
+model_hyper/                  Hyperparameter grid search spaces per model (lists of values)
+config/                       Generated per-trial configs (output of gen_configs.py, git-ignored)
+supplementary_results/        Relevant results for the paper.
 
-gen_configs.py          Generate config/ from dataset_conf × model_hyper Cartesian product
-run_seeds.py            Run one (model, dataset, hyperparameter config) × N seeds
+supplementary_material.pdf    Supplementary material
 
-launch.sh               Submit one Slurm job per config (singularity / sbatch)
-launch_local.sh         Run experiments locally, N configs at a time (apptainer)
-check_missing.sh        List configs/seeds that have not completed
+gen_configs.py                Generate config/ from dataset_conf × model_hyper Cartesian product
+run_seeds.py                  Run one (model, dataset, hyperparameter config) × N seeds
 
-analyze.sh              Run analyze.py + plot.py (statistical analysis + figures)
-sim_analyze.sh          Run sim_analysis.py + sim_plot.py (cross-seed list agreement)
-analyze_per_group.sh    Run per-user-popularity-group analysis + figures
+launch.sh                     Submit one Slurm job per config (singularity / sbatch)
+launch_local.sh               Run experiments locally, N configs at a time (apptainer)
+check_missing.sh              List configs/seeds that have not completed
 
-recseed.def             Singularity definition file
+analyze.sh                    Run analyze.py + plot.py (statistical analysis + figures)
+sim_analyze.sh                Run sim_analysis.py + sim_plot.py (cross-seed list agreement)
+analyze_per_group.sh          Run per-user-popularity-group analysis + figures
+
+recseed.def                   Singularity definition file
 ```
 
 ---
