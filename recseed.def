@@ -15,7 +15,7 @@ From: python:3.14
         pkg-config \
         && rm -rf /var/lib/apt/lists/*
 
-    git clone --branch main https://github.com/knife982000/RecBole /opt/RecBole
+    git clone --branch V1.0-no-graph  https://github.com/knife982000/RecBole /opt/RecBole
 
     cd /opt/RecBole
     pip install --no-cache-dir -r requirements.txt
