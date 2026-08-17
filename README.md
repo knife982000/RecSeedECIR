@@ -30,6 +30,8 @@ check_missing.sh              List configs/seeds that have not completed
 analyze.sh                    Run analyze.py + plot.py (statistical analysis + figures)
 sim_analyze.sh                Run sim_analysis.py + sim_plot.py (cross-seed list agreement)
 analyze_per_group.sh          Run per-user-popularity-group analysis + figures
+crossregret_test.py           Test whether same-seed selection generalises better than cross-seed (paired Wilcoxon)
+divergence_analysis.py        Test popularity-driven cross-seed recommendation divergence (H1/H2/H3)
 
 recseed.def                   Singularity definition file
 ```
@@ -156,6 +158,22 @@ bash analyze_per_group.sh [--model BPR] [--dataset ml-1m] [--no-figures]
 ```
 
 Segments users into Niche / Diverse / Blockbuster-focused (Abdollahpouri et al.) and re-runs the full analysis within each segment. Output goes to `analysis_per_group/` and `figures_per_group/`.
+
+### Cross-seed regret test
+
+```bash
+python3 crossregret_test.py [--models BPR NeuMF] [--datasets ml-1m] [--parallel 12]
+```
+
+Tests whether same-seed (diagonal) val→test regret is lower than cross-seed (off-diagonal) regret — i.e. whether picking a configuration via a seed's own validation ranking generalises better to that seed's own test split than to another seed's. Reads `cross_regret_ndcgat10.csv` from `analyze.py`'s output (`analysis/`); one-sided paired Wilcoxon signed-rank test per group (Holm-adjusted within the family) plus a pooled test across all groups. Output goes to `crossregret_test/`.
+
+### Popularity-driven divergence analysis
+
+```bash
+python3 divergence_analysis.py [--model BPR] [--dataset ml-1m] [--k 10] [--parallel 12]
+```
+
+Tests three hypotheses about training-set item popularity as a driver of cross-seed recommendation (dis)agreement: **H1** popular items are more likely to reappear in the same user's recommendations across seeds (Mann-Whitney U); **H2** popular items are recommended by more seeds overall (Spearman); **H3** users with larger training profiles get more stable (higher-Jaccard) recommendations across seeds (Spearman). Reads top-k recommendation lists from `results/` and item popularity/user profile size from `dataset/{dataset}/{dataset}.inter`. Output goes to `divergence_analysis/`.
 
 ### Common analysis options
 
