@@ -89,11 +89,27 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import re
+
 from scipy import stats as sp_stats
 
-import divergence_analysis as da
 
 N_DECILES = 10
+
+
+def parse_group(name: str):
+    model, rest = name.split("_", 1)
+    dataset = rest.split("_")[0]
+    protocol = rest[len(dataset) + 1:]
+    return model, dataset, protocol
+
+
+def discover_configs(group_dir: Path) -> list:
+    configs = []
+    for d in sorted(group_dir.iterdir()):
+        if d.is_dir() and any(d.glob("recs_*.csv")):
+            configs.append(d.name)
+    return configs
 
 
 def load_user_counts(dataset_dir: Path, dataset: str) -> dict:
@@ -117,15 +133,137 @@ def common_users(seed_recs: dict) -> set:
         common &= set(seed_recs[s])
     return common
 
+def find_seed_files(config_dir: Path, config: str) -> dict:
+    """{seed_int: Path} for the test-split recs files of this config."""
+    seeds = {}
+    for f in sorted(config_dir.glob(f"recs_{config}_seed_*.csv")):
+        m = re.search(r"_seed_(\d+)\.csv$", f.name)
+        if m:
+            seeds[int(m.group(1))] = f
+    return seeds
+
+
+def load_recs(path: Path, k: int) -> dict:
+    """recs CSV → {user_id: (item_1, ..., item_k)}."""
+    df = pd.read_csv(path, dtype=str)
+    item_cols = [c for c in df.columns if c != "user_id"][:k]
+    users = df["user_id"].to_numpy()
+    items = df[item_cols].to_numpy()
+    return {u: tuple(x for x in row if not pd.isna(x))
+            for u, row in zip(users, items)}
+
+
+def load_popularity(dataset_dir: Path, dataset: str) -> dict:
+    """Item → interaction count from the raw .inter file (full-data proxy;
+    the exact train split is not reproducible here, but popularity ranks are
+    insensitive to removing the 20%% val+test tail)."""
+    inter = dataset_dir / dataset / f"{dataset}.inter"
+    if not inter.exists():
+        return {}
+    header = open(inter).readline().rstrip("\n").split("\t")
+    # RecBole atomic files name the item column differently per dataset
+    # (item_id:token, product_id:token, ...)
+    candidates = [c for c in header
+                  if c.endswith(":token") and ("item" in c or "product" in c)]
+    if not candidates:
+        return {}
+    col = candidates[0]
+    df = pd.read_csv(inter, sep="\t", usecols=[col], dtype=str)
+    return df[col].value_counts().to_dict()
+
+
+def discover_groups(results_dir: Path, model_filter: str, dataset_filter: str) -> list:
+    groups = []
+    for d in sorted(results_dir.iterdir()):
+        if not d.is_dir():
+            continue
+        parts = d.name.split("_", 1)
+        if len(parts) < 2:
+            continue
+        model = parts[0]
+        dataset = parts[1].split("_")[0]
+        if model_filter and model != model_filter:
+            continue
+        if dataset_filter and dataset != dataset_filter:
+            continue
+        groups.append(d.name)
+    return groups
+
+# ---------------------------------------------------------------------------
+# Statistics helpers
+# ---------------------------------------------------------------------------
+
+MIN_N = 10  # below this many contributing users a test is reported as NaN
+
+def wilcoxon_greater(diffs: np.ndarray) -> float:
+    """One-sided paired Wilcoxon p-value (H1: median diff > 0); NaN if
+    undersized or all-zero."""
+    diffs = diffs[~np.isnan(diffs)]
+    nz = diffs[diffs != 0]
+    if len(diffs) < MIN_N or len(nz) == 0:
+        return np.nan
+    try:
+        return sp_stats.wilcoxon(diffs, alternative="greater").pvalue
+    except ValueError:
+        return np.nan
+
+def wilcoxon_rank_biserial(diffs: np.ndarray) -> float:
+    """Matched-pairs rank-biserial effect size for the paired Wilcoxon
+    signed-rank test on `diffs` (companion to wilcoxon_greater): rank
+    non-zero |diffs|, split the rank sum by sign, r_rb = (W+ - W-) / (W+ +
+    W-).  Ranges -1..+1; NaN if undersized or all-zero, mirroring
+    wilcoxon_greater's NaN conditions."""
+    diffs = diffs[~np.isnan(diffs)]
+    nz = diffs[diffs != 0]
+    if len(diffs) < MIN_N or len(nz) == 0:
+        return np.nan
+    ranks = sp_stats.rankdata(np.abs(nz))
+    w_pos = ranks[nz > 0].sum()
+    w_neg = ranks[nz < 0].sum()
+    total = w_pos + w_neg
+    return float((w_pos - w_neg) / total) if total else np.nan
+
+
+def mannwhitney_greater(a: np.ndarray, b: np.ndarray):
+    """One-sided MWU (a > b) → (U, p, rank_biserial)."""
+    if len(a) < MIN_N or len(b) < MIN_N:
+        return np.nan, np.nan, np.nan
+    res = sp_stats.mannwhitneyu(a, b, alternative="greater")
+    rb = 2.0 * res.statistic / (len(a) * len(b)) - 1.0
+    return res.statistic, res.pvalue, rb
+
+def spearman(x, y):
+    x = np.asarray(x, dtype=float)
+    y = np.asarray(y, dtype=float)
+    ok = ~(np.isnan(x) | np.isnan(y))
+    if ok.sum() < 3:
+        return np.nan, np.nan
+    rho, p = sp_stats.spearmanr(x[ok], y[ok])
+    return rho, p
+
 
 def spearman_greater(x, y):
     """One-sided Spearman (rho > 0) → (rho, p)."""
-    rho, p2 = da.spearman(x, y)
+    rho, p2 = spearman(x, y)
     if np.isnan(rho):
         return rho, np.nan
     p = p2 / 2 if rho > 0 else 1 - p2 / 2
     return rho, p
 
+def holm(pvals: list) -> list:
+    """Holm step-down adjustment; NaNs pass through untouched."""
+    p = np.asarray(pvals, dtype=float)
+    adj = np.full_like(p, np.nan)
+    idx = np.where(~np.isnan(p))[0]
+    m = len(idx)
+    if m == 0:
+        return adj.tolist()
+    order = idx[np.argsort(p[idx])]
+    running = 0.0
+    for rank, i in enumerate(order):
+        running = max(running, (m - rank) * p[i])
+        adj[i] = min(1.0, running)
+    return adj.tolist()
 
 def jaccard(a: set, b: set) -> float:
     if not a and not b:
@@ -194,7 +332,7 @@ def compute_h1(seed_recs: dict, pop: dict, k: int):
 
 
 def h1_stat(shared, not_shared):
-    _, p, rb = da.mannwhitney_greater(shared, not_shared)
+    _, p, rb = mannwhitney_greater(shared, not_shared)
     return {
         "n_shared": len(shared), "n_not_shared": len(not_shared),
         "mean_logpop_shared": float(shared.mean()) if len(shared) else np.nan,
@@ -307,13 +445,13 @@ def analyze_group(group, results_dir, out_dir, pop, ucount, k, alpha):
     pooled_size3 = []
     pooled_jacc3 = {"mean": [], "max": [], "median": []}
 
-    for config in da.discover_configs(gdir):
+    for config in discover_configs(gdir):
         cdir = gdir / config
-        seed_files = da.find_seed_files(cdir, config)
+        seed_files = find_seed_files(cdir, config)
         if len(seed_files) < 2:
             print(f"    {config}: <2 seeds, skipped")
             continue
-        seed_recs = {s: da.load_recs(f, k) for s, f in seed_files.items()}
+        seed_recs = {s: load_recs(f, k) for s, f in seed_files.items()}
         n_users = len(common_users(seed_recs))
         print(f"    {config}: {n_users} users")
 
@@ -356,13 +494,13 @@ def analyze_group(group, results_dir, out_dir, pop, ucount, k, alpha):
 
     for rows, pcol in ((h1_rows, "p_mwu"), (h2_rows, "p_spearman")):
         cfg = [x for x in rows if x["config"] != "POOLED"]
-        for x, a in zip(cfg, da.holm([x.get(pcol, np.nan) for x in cfg])):
+        for x, a in zip(cfg, holm([x.get(pcol, np.nan) for x in cfg])):
             x[pcol + "_holm"] = a
 
     # H3: one Holm family per aggregation (mean/max/median), across configs
     for agg in ("mean", "max", "median"):
         cfg = [x for x in h3_rows if x["config"] != "POOLED" and x["agg"] == agg]
-        for x, a in zip(cfg, da.holm([x.get("p_spearman", np.nan) for x in cfg])):
+        for x, a in zip(cfg, holm([x.get("p_spearman", np.nan) for x in cfg])):
             x["p_spearman_holm"] = a
 
     pd.DataFrame(h1_rows).to_csv(odir / "h1_popularity_shared.csv", index=False)
@@ -393,9 +531,9 @@ def _process_group(task):
     little duplicate I/O (multiple models per dataset re-read the same
     .inter file) for simplicity and full process isolation."""
     group, results_dir, out_dir, dataset_dir, k, alpha = task
-    model, dataset, protocol = da.parse_group(group)
+    model, dataset, protocol = parse_group(group)
     print(f"\n=== {group} (pid {os.getpid()}) ===", flush=True)
-    pop = da.load_popularity(dataset_dir, dataset)
+    pop = load_popularity(dataset_dir, dataset)
     ucount = load_user_counts(dataset_dir, dataset)
     if not pop:
         print(f"  [{group}] (no {dataset}.inter — popularity unavailable, "
@@ -419,7 +557,7 @@ def main():
                          "0 = os.cpu_count())")
     args = ap.parse_args()
 
-    groups = da.discover_groups(args.results_dir, args.model, args.dataset)
+    groups = discover_groups(args.results_dir, args.model, args.dataset)
     if not groups:
         print("No result groups found.", file=sys.stderr)
         sys.exit(1)
