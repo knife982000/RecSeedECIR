@@ -43,7 +43,9 @@ def _compute_dataset_stats(payload: tuple) -> dict:
     from common import dataset_stats as ds_stats
 
     label = ds_stats.DATASET_LABELS.get(dataset, dataset)
-    n_users, n_items, n_rows, n_pairs = ds_stats.load_sparsity_inputs(dataset_dir, dataset)
+    (n_users, n_items, n_rows, n_pairs,
+     max_user_interactions, max_item_interactions) = ds_stats.load_sparsity_inputs(
+        dataset_dir, dataset)
     n_cells = n_users * n_items
     density = ds_stats.decimal_ratio(n_pairs, n_cells, decimals)
     sparsity_val = Decimal(1) - density
@@ -52,6 +54,8 @@ def _compute_dataset_stats(payload: tuple) -> dict:
         "n_users": n_users, "n_items": n_items,
         "n_rows": n_rows, "n_pairs": n_pairs, "n_cells": n_cells,
         "density": density, "sparsity": sparsity_val,
+        "max_user_interactions": max_user_interactions,
+        "max_item_interactions": max_item_interactions,
     }
 
 
@@ -102,11 +106,13 @@ def main() -> int:
 
     out_dir.mkdir(parents=True, exist_ok=True)
     with open(per_dataset_csv, "w") as f:
-        f.write("dataset,label,n_users,n_items,n_rows,n_pairs,n_cells,density,sparsity\n")
+        f.write("dataset,label,n_users,n_items,n_rows,n_pairs,n_cells,density,sparsity,"
+                 "max_user_interactions,max_item_interactions\n")
         for s in stats:
             f.write(f"{s['dataset']},{s['label']},{s['n_users']},{s['n_items']},"
                     f"{s['n_rows']},{s['n_pairs']},{s['n_cells']},"
-                    f"{s['density']:.{args.decimals}f},{s['sparsity']:.{args.decimals}f}\n")
+                    f"{s['density']:.{args.decimals}f},{s['sparsity']:.{args.decimals}f},"
+                    f"{s['max_user_interactions']},{s['max_item_interactions']}\n")
     print(f"wrote {per_dataset_csv}")
 
     if len(stats) < 2:

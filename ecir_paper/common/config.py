@@ -3,7 +3,7 @@
 config_test.yaml) and resolves every relative path in it against the config file's OWN
 directory, never the caller's cwd — see config.yaml's header comment. Single source of
 truth for paths, coverage (model/dataset/protocol lists), metrics, and thresholds for every
-script under ecir_paper/{rq1_generality,rq2_mechanism}/scripts/.
+script under ecir_paper/{rq1_generality,rq2_mechanism,rq3_distribution}/scripts/.
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ DEFAULT_CONFIG = Path(__file__).resolve().parent.parent / "config.yaml"
 _PATH_KEYS = {
     "repo_root", "results_dir", "dataset_dir", "user_groups_dir",
     "divergence_dir",
-    "analysis_dir", "sim_analysis_dir", "cross_test_dir",
+    "analysis_dir", "analysis_per_group_dir", "sim_analysis_dir", "cross_test_dir",
     "rq1_out_dir", "rq2_out_dir", "rq3_out_dir", "lib_dir",
 }
 # binaries.* entries that name a filesystem location (singularity_bin is a
@@ -54,6 +54,7 @@ class Config:
         self.binaries = binaries
 
         self.coverage = raw.get("coverage", {})
+        self.segments = raw.get("segments", {})
         self.metrics = raw.get("metrics", {})
         self.thresholds = raw.get("thresholds", {})
         self.k = raw.get("k")

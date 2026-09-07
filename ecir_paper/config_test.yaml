@@ -1,11 +1,16 @@
 # ecir_paper/config.yaml — single source of truth for every script under
-# ecir_paper/{rq1_generality,rq2_mechanism}/{scripts,c}. Nothing in this tree
-# should hardcode a path, model/dataset list, or threshold that lives here.
+# ecir_paper/{rq1_generality,rq2_mechanism,rq3_distribution}/{scripts,c}.
+# Nothing in this tree should hardcode a path, model/dataset list, or
+# threshold that lives here.
 #
-# Scope: Tier 1 only, per ecir_paper/plan.md §7 — RQ1 (generality) and RQ2
-# (mechanism). RQ3 (distribution/fairness across Niche/Diverse/Blockbuster
-# user groups) is out of scope for this config/script tree; it needs Gowalla
-# user-group classification (plan.md §2.3, Tier 3) which does not exist yet.
+# Scope: Tier 1, per ecir_paper/plan.md §7 — RQ1 (generality/completeness),
+# RQ2 (mechanism), and RQ3 (distribution/fairness across Niche/Diverse/
+# Blockbuster user groups). An earlier version of this comment said RQ3 was
+# out of scope pending Gowalla user-group classification — that was wrong:
+# RQ3 only needs analysis_per_group/ (Niche/Diverse/Blockbuster-segmented
+# reruns of the core battery, already computed for all 12 valid groups on
+# ml-1m/Amazon-All-Beauty/steam-merged, see paths.analysis_per_group_dir
+# below), not Gowalla or any new data.
 
 paths:
   # All relative paths are resolved relative to this file's directory
@@ -18,27 +23,43 @@ paths:
   # Precomputed upstream outputs this project treats as read-only inputs.
   # None of the Tier-1 scripts overwrite these directories.
   #
-  # There is exactly one divergence analysis, matching the public companion
-  # repo (github.com/knife982000/RecSeed, which has a single
-  # divergence_analysis.py and no "_v2" counterpart) — treat that as the only
-  # divergence analysis in existence. This repo's local divergence_analysis_v2.py
-  # (an extra, local-only H1-H3 popularity-centric script with no upstream
-  # equivalent) is therefore NOT wired into ecir_paper/ at all; only
-  # divergence_analysis.py's output is a config-tracked input.
-  divergence_dir: "../divergence_analysis"           # H1-H7 battery; 25/25 groups, already complete, read-only
-  analysis_dir: "../analysis"                        # core battery (analyze.py/c_analyze); 19/25 groups, 12/12 valid
-  sim_analysis_dir: "../sim_analysis"                # list-agreement battery; 18/25 groups, 12/12 valid
-  cross_test_dir: "../crossregret_test"                    # diagonal-vs-off-diagonal regret test; 25/25 groups, 12/12 valid
+  # This repo's results_dir/analysis_dir/sim_analysis_dir/divergence_dir
+  # only ever contain the 12 valid groups (4 models x 3 datasets) -- unlike
+  # the separate, non-git sibling checkout referenced elsewhere in this file
+  # (which also had LightGCN/MultiVAE/ML-20M/Gowalla runs, hence this
+  # comment block's earlier "19/25"-style counts), so every one of these is
+  # 12/12, not a subset. divergence_dir's divergence_analysis.py is also NOT
+  # the H1-H7 mechanism battery plan.md §5.2/rq2_mechanism describes --
+  # THIS repo's divergence_analysis.py implements only H1-H3 (item
+  # popularity vs cross-seed persistence and seed-coverage breadth; user
+  # profile size vs cross-seed list stability); there is no separate
+  # divergence_analysis_v2.py file in this repo, it was consolidated into
+  # divergence_analysis.py directly. See rq2_mechanism/README.md (or this
+  # file's own top-level README) for how RQ2 is actually scoped here.
+  divergence_dir: "../divergence_analysis"           # H1-H3 popularity/profile-size battery; 12/12 valid, RQ2's main input
+  analysis_dir: "../analysis"                        # core battery (analyze.py/c_analyze); 12/12 valid
+  analysis_per_group_dir: "../analysis_per_group"     # same core battery, Niche/Diverse/Blockbuster-segmented; 12/12 valid, RQ3's main input
+  sim_analysis_dir: "../sim_analysis"                # list-agreement battery; 12/12 valid
+  cross_test_dir: "../crossregret_test"                    # diagonal-vs-off-diagonal regret test; 12/12 valid
   lib_dir: "../lib"                                  # native pip-installed numpy/pandas/matplotlib/seaborn (no container)
 
   # Outputs this project writes. Everything ecir_paper computes lives under
-  # ecir_paper/ itself — the repo-root analysis/ and sim_analysis/ directories
-  # (which are partial, 19/25, 18/25 respectively) are never written to, so
-  # re-running this pipeline is always safe to repeat and never clobbers
-  # pre-existing partial results.
-  rq1_out_dir: "rq1_generality/output"
-  rq2_out_dir: "rq2_mechanism/output"
-  rq3_out_dir: "rq3_mechanism/output"
+  # ecir_paper/ itself — the repo-root analysis/ and sim_analysis/
+  # directories are never written to, so re-running this pipeline is always
+  # safe to repeat and never clobbers pre-existing results.
+  #
+  # These three point at output_test/, NOT output/ (config.yaml's own
+  # value) -- skip.already_done() only checks file existence, not which
+  # config produced a file, so if this file resolved to the SAME output
+  # directory as config.yaml, a quick single-group dry run and a real
+  # 12-group run would silently collide: run this file once, then
+  # config.yaml without --force, and already_done() would see the 1-group
+  # summary as "done" and skip the real run; or --force from a later
+  # config_test.yaml invocation would clobber a real result back down to 1
+  # group. Keeping the two trees separate makes that impossible.
+  rq1_out_dir: "rq1_generality/output_test"
+  rq2_out_dir: "rq2_mechanism/output_test"
+  rq3_out_dir: "rq3_distribution/output_test"
 
 binaries:
   canalyze_sh: "../canalyze.sh"                       # C core battery (Friedman etc.), already exists
@@ -60,25 +81,38 @@ metrics:
   primary: "ndcg@10"
   all: ["ndcg@10", "recall@10", "mrr@10", "hit@10", "precision@10"]
 
+# Niche/Diverse/Blockbuster-focused (Abdollahpouri et al.) user-popularity
+# segmentation, used only by rq3_distribution/scripts/. Keys are the
+# on-disk subdirectory names under analysis_per_group_dir/{group}/; values
+# are the display label AND the exact "group" string used in
+# user_groups_dir/{dataset}_{protocol}.json's per-user records (the two
+# naming conventions differ -- e.g. dir "blockbuster_focused" vs JSON
+# "Blockbuster-focused" -- this mapping is the single place that bridges
+# them). Order here is the order segments are plotted/tabulated in.
+segments:
+  niche: "Niche"
+  diverse: "Diverse"
+  blockbuster_focused: "Blockbuster-focused"
+
 thresholds:
   alpha: 0.05
-  min_n: 10          # MIN_N convention from divergence_analysis.py — every H1-H7 primitive below this many contributing users reports NaN, not a spurious test
+  min_n: 10          # MIN_N convention from divergence_analysis.py's H1-H3, shared by rq2_mechanism/scripts' own H4-H9 (common/divergence_stats.py) — every primitive below this many contributing users/items reports NaN, not a spurious test
 
 k: 10                # recommendation-list depth used throughout RQ1 (sim_analysis) and RQ2 (divergence battery)
 
 recompute:
   # What this project's scripts are allowed to actually recompute vs. only
   # summarize from precomputed CSVs already on disk (see paths.* above).
-  core_battery: true        # analyze.py/c_analyze — rerun unfiltered (19/25 -> 25/25)
-  sim_analysis: true        # sim_analysis.py/csim_analysis — rerun unfiltered (18/25 -> 25/25)
-  divergence: false         # divergence_analysis.py — NOT rerun; already 25/25 on disk, Tier-1 only summarizes it
-  # H1's popularity-stratified permutation test in divergence_analysis.py is
-  # Monte-Carlo (numpy default_rng), not deterministic. The C port in
-  # ecir_paper/c/ (shared with rq1_generality; there is no rq2_mechanism/c/
-  # directory) intentionally reimplements every OTHER deterministic
-  # statistic (H1's paired-Wilcoxon component, H2-H7) but does not attempt a
-  # bit-for-bit RNG replica of the permutation test — see
-  # rq2_mechanism/README.md "Scope exception" for the reasoning.
+  # There is no C port of any battery under ecir_paper/ (unlike the
+  # repo-root c_analyze/csim_analysis binaries, which are unrelated to this
+  # tree) -- every rq1_generality/rq2_mechanism/rq3_distribution script is
+  # plain Python reading these already-computed CSVs, or (rq1's
+  # 01_build_sparsity_table.py, rq3's 02/04) a small, cheap, newly-computed
+  # statistic on top of them. Nothing here reruns analyze.py, sim_analysis.py,
+  # or divergence_analysis.py.
+  core_battery: false       # analyze.py/c_analyze — not rerun; already 12/12 on disk
+  sim_analysis: false       # sim_analysis.py/csim_analysis — not rerun; already 12/12 on disk
+  divergence: false         # divergence_analysis.py — not rerun; already 12/12 on disk
 
 runtime:
   threads: 0          # 0 = nproc, passed to canalyze.sh/csim_analyze.sh --threads and to any new C binary's --threads

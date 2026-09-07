@@ -293,6 +293,11 @@ divergence_analysis/
 figures_sim/
 sim_analysis/
 ecir_paper/rq1_generality/output
+ecir_paper/rq1_generality/output_test
+ecir_paper/rq2_mechanism/output
+ecir_paper/rq2_mechanism/output_test
+ecir_paper/rq3_distribution/output
+ecir_paper/rq3_distribution/output_test
 
 # Local tooling / generated docs
 .claude/

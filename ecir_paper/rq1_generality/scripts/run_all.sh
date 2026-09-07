@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ecir_paper/rq1_generality/scripts/run_all.sh — runs every RQ1 script (plan.md §5.1's asset
-# audit, items 1/2/3a/3b/3c/4). All six are mutually independent -- each reads only from
+# audit, items 1/2/3a/3b/3c/4). All seven are mutually independent -- each reads only from
 # repo-root precomputed sources (results/, analysis/, sim_analysis/, cross_test/, dataset/)
 # and writes to its own subdirectory of rq1_generality/output/, never to another script's
 # output -- so they are launched together and simply waited on. Each script is itself

@@ -107,6 +107,21 @@ F3E_YLABEL = {"BPR": "Emb", "NeuMF": "Emb-MLP",
               "BERT4Rec": "Hid-L-H", "SASRec": "Hid-L-H"}
 
 
+def _stylize_dataset(dataset: str) -> str:
+    """Duplicated from plot.py's own _stylize_dataset (not imported) so main()'s
+    skip check can compute the exact expected output filenames before
+    pyenv.ensure() runs -- importing plot.py that early would pull in its
+    module-top-level numpy/pandas/matplotlib before the container dispatch."""
+    low = dataset.lower()
+    if low.startswith("ml-"):
+        return "ML-" + dataset.split("-", 1)[1].upper()
+    if low.endswith("-merged"):
+        return dataset.rsplit("-", 1)[0].capitalize()
+    if "-" in dataset:
+        return dataset.split("-", 1)[0].capitalize()
+    return dataset.capitalize()
+
+
 def _cfg_toks(config: str) -> list:
     """Numbers-only hyperparameter tokens: 'mfemb128_mlp256x128' ->
     ['128', '256;128'], 'hid128_l2_h4' -> ['128', '2', '4'], 'emb32' ->
@@ -455,11 +470,18 @@ def main() -> int:
                           f"{cfg.config_path}")
 
     out_dir = cfg.out_dir("rq1", "figures_all_groups")
-    expected_count = len(models) * len(datasets) * 3  # 3 figure types per group
-    existing = sorted(out_dir.glob("*.pdf")) if out_dir.exists() else []
-    if not args.force and len(existing) >= expected_count:
-        print(f"03_build_figure_grid.py: already computed ({len(existing)} PDFs >= "
-              f"expected {expected_count}), skipping ({out_dir})")
+    slug = metric.replace("@", "at")
+    expected = (
+        [out_dir / f"seed_variability_{slug}_test_{model}_{_stylize_dataset(dataset)}.pdf"
+         for model in models for dataset in datasets] +
+        [out_dir / f"cross_regret_row_{slug}_{model}_{_stylize_dataset(dataset)}.pdf"
+         for model in models for dataset in datasets] +
+        [out_dir / f"agreement_bars_test_{model}_{_stylize_dataset(dataset)}.pdf"
+         for model in models for dataset in datasets]
+    )
+    if skip.already_done(*expected, force=args.force):
+        print(f"03_build_figure_grid.py: already computed ({len(expected)} PDFs), "
+              f"skipping ({out_dir})")
         return 0
 
     pyenv.ensure(["numpy", "pandas", "matplotlib"], cfg)

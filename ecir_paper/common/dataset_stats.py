@@ -56,15 +56,21 @@ def load_counts(dataset_dir: Path, dataset: str) -> tuple:
 
 
 def load_sparsity_inputs(dataset_dir: Path, dataset: str) -> tuple:
-    """-> (n_users, n_items, n_rows, n_unique_pairs)."""
+    """-> (n_users, n_items, n_rows, n_unique_pairs, max_user_interactions,
+    max_item_interactions). The last two are the raw per-id interaction count of
+    the single most-active user / most-popular item (not the count after
+    dropping duplicate (user, item) pairs) -- computed from the same parsed
+    dataframe rather than a second .inter parse via load_counts(), to avoid
+    reading a potentially large file twice for one script."""
     inter = dataset_dir / dataset / f"{dataset}.inter"
     user_col, item_col = _user_item_columns(inter)
     df = pd.read_csv(inter, sep="\t", usecols=[user_col, item_col], dtype=str)
     n_rows = len(df)
-    n_users = df[user_col].nunique()
-    n_items = df[item_col].nunique()
+    user_vc = df[user_col].value_counts()
+    item_vc = df[item_col].value_counts()
     n_unique_pairs = len(df.drop_duplicates([user_col, item_col]))
-    return n_users, n_items, n_rows, n_unique_pairs
+    return (len(user_vc), len(item_vc), n_rows, n_unique_pairs,
+            int(user_vc.max()), int(item_vc.max()))
 
 
 def decimal_ratio(numerator: int, denominator: int, decimals: int) -> Decimal:
