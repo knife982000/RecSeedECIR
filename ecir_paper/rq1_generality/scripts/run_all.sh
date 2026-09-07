@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# ecir_paper/rq1_generality/scripts/run_all.sh — runs every RQ1 script (plan.md §5.1's asset
+# audit, items 1/2/3a/3b/3c/4). All six are mutually independent -- each reads only from
+# repo-root precomputed sources (results/, analysis/, sim_analysis/, cross_test/, dataset/)
+# and writes to its own subdirectory of rq1_generality/output/, never to another script's
+# output -- so they are launched together and simply waited on. Each script is itself
+# idempotent (see common/skip.py) and internally parallel where its own work is parallelizable
+# (see common/parallel.py), so re-running this after a partial/failed run is always safe and
+# cheap: anything already written is skipped.
+#
+# Usage:
+#   ./run_all.sh                                    # config.yaml, full 12-group run
+#   ./run_all.sh --config ../../config_test.yaml     # quick 1-group dry run
+#   ./run_all.sh --force                             # recompute everything
+#
+# 02_build_popularity_curve.py and 07_build_profile_length_curve.py never take --config (see
+# their own docstrings — they always use config.yaml); any --config passed here is not
+# forwarded to them, --force still is.
+
+set -uo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")"
+
+SCRIPTS=(
+  01_build_sparsity_table.py
+  02_build_popularity_curve.py
+  03_build_figure_grid.py
+  04_build_regret_tables.py
+  05_build_breadth_heatmap.py
+  06_copy_cross_test_summary.py
+  07_build_profile_length_curve.py
+)
+
+FORCE_ONLY=()
+for a in "$@"; do
+  [[ "$a" == "--force" ]] && FORCE_ONLY=(--force)
+done
+
+LOG_DIR="../output/.run_all_logs"
+mkdir -p "$LOG_DIR"
+
+pids=()
+names=()
+for script in "${SCRIPTS[@]}"; do
+  log="$LOG_DIR/${script%.py}.log"
+  if [[ "$script" == "02_build_popularity_curve.py" || "$script" == "07_build_profile_length_curve.py" ]]; then
+    python3 "$script" "${FORCE_ONLY[@]}" >"$log" 2>&1 &
+  else
+    python3 "$script" "$@" >"$log" 2>&1 &
+  fi
+  pids+=("$!")
+  names+=("$script")
+done
+
+status=0
+for i in "${!pids[@]}"; do
+  if wait "${pids[$i]}"; then
+    echo "OK   ${names[$i]}"
+  else
+    echo "FAIL ${names[$i]}  (see $LOG_DIR/${names[$i]%.py}.log)"
+    status=1
+  fi
+done
+
+exit "$status"
