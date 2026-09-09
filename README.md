@@ -165,7 +165,7 @@ Segments users into Niche / Diverse / Blockbuster-focused (Abdollahpouri et al.)
 python3 crossregret_test.py [--models BPR NeuMF] [--datasets ml-1m] [--parallel 12]
 ```
 
-Tests whether same-seed (diagonal) val→test regret is lower than cross-seed (off-diagonal) regret — i.e. whether picking a configuration via a seed's own validation ranking generalises better to that seed's own test split than to another seed's. Reads `cross_regret_ndcgat10.csv` from `analyze.py`'s output (`analysis/`); one-sided paired Wilcoxon signed-rank test per group (Holm-adjusted within the family) plus a pooled test across all groups. Output goes to `crossregret_test/`.
+Tests whether same-seed (diagonal) val→test regret is lower than cross-seed (off-diagonal) regret — i.e. whether picking a configuration via a seed's own validation ranking generalises better to that seed's own test split than to another seed's. Reads `results/{group}/{config}/metrics_{config}_seed_{N}.csv`/`metrics_val_..._seed_{N}.csv` directly (not `analyze.py`'s `analysis/` output — computing the same val→test oracle-regret quantity fresh, at full float64 precision, avoids depending on `analyze.py` having already run and avoids inheriting its internal rounding); one-sided paired Wilcoxon signed-rank test per group (Holm-adjusted within the family) plus a pooled test across all groups, on both absolute regret and relative regret (% of that eval seed's own oracle score — the latter is what stays comparable when pooling across groups whose oracle scores differ by orders of magnitude). Output goes to `crossregret_test/`.
 
 ### Popularity-driven divergence analysis
 

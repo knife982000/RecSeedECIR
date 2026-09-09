@@ -15,9 +15,11 @@
 #   --alpha         FLOAT      significance threshold (default: 0.05)
 #   --parallel      INT        crossregret_test.py: groups to process concurrently, each in its own process (default: 1; 0 = nproc)
 #   --skip-existing            divergence_analysis.py: skip groups whose user_stability.csv already exists
-#   --results-dir   DIR        experiment results root (default: results)
+#   --results-dir   DIR        experiment results root (default: results) --
+#                               input to both divergence_analysis.py and
+#                               crossregret_test.py (the latter no longer
+#                               reads analyze.py's analysis/ output)
 #   --dataset-dir   DIR        raw dataset root (default: dataset)
-#   --analysis-dir  DIR        analyze.py output root, crossregret_test.py's input (default: analysis)
 #   --divergence-out-dir  DIR  divergence_analysis.py output root (default: divergence_analysis)
 #   --crossregret-out-dir DIR  crossregret_test.py output root (default: crossregret_test)
 #   --only-divergence          skip crossregret_test.py
@@ -30,7 +32,6 @@ SIF="$PROJ/recseed.sif"
 
 RESULTS_DIR="$PROJ/results"
 DATASET_DIR="$PROJ/dataset"
-ANALYSIS_DIR="$PROJ/analysis"
 DIVERGENCE_OUT_DIR="$PROJ/divergence_analysis"
 CROSSREGRET_OUT_DIR="$PROJ/crossregret_test"
 MODEL_FILTER=""
@@ -68,7 +69,6 @@ while [[ $# -gt 0 ]]; do
         --skip-existing)       SKIP_EXISTING=1;     shift ;;
         --results-dir)         RESULTS_DIR="$2";    shift 2 ;;
         --dataset-dir)         DATASET_DIR="$2";    shift 2 ;;
-        --analysis-dir)        ANALYSIS_DIR="$2";   shift 2 ;;
         --divergence-out-dir)  DIVERGENCE_OUT_DIR="$2";  shift 2 ;;
         --crossregret-out-dir) CROSSREGRET_OUT_DIR="$2"; shift 2 ;;
         --only-divergence)     RUN_CROSSREGRET=0;   shift ;;
@@ -109,7 +109,7 @@ fi
 if [[ $RUN_CROSSREGRET -eq 1 ]]; then
     echo "Running crossregret_test.py ..."
     CR_ARGS=(
-        --analysis-dir "$ANALYSIS_DIR"
+        --results-dir  "$RESULTS_DIR"
         --out-dir      "$CROSSREGRET_OUT_DIR"
         --alpha        "$ALPHA"
         --parallel     "$PARALLEL"
