@@ -56,6 +56,12 @@ Output:
   segment_crossregret_pooled.csv   one row per segment: POOLED (n up to 120) same-vs-cross-seed
                                     test, same columns minus the holm ones -- the headline
                                     "which segment is most affected" comparison
+  segment_crossregret_per_seed.csv long: one row per (group, segment, eval_seed): diag_abs,
+                                    offdiag_abs, diag_rel_pct, offdiag_rel_pct -- the raw values
+                                    segment_crossregret.csv's means are computed from, kept for
+                                    07_build_segment_crossregret_figure.py's error
+                                    bars/scatter (not needed by any CSV/tex output above, which
+                                    only ever use the means)
   segment_crossregret_wide.csv     one row per group: {segment}_same_seed_abs /
                                     {segment}_cross_seed_abs for General/Blockbuster-focused/
                                     Diverse/Niche -- the quick-look table layout (absolute regret
@@ -143,17 +149,17 @@ def _process_group(payload: tuple) -> tuple:
     empty_raw = {seg: {"diag_abs": [], "offdiag_abs": [], "diff_abs": [],
                        "diag_rel": [], "offdiag_rel": [], "diff_rel": []} for seg in segs}
     if not gdir.is_dir():
-        return [], empty_raw
+        return [], empty_raw, []
 
     slug = metric.replace("@", "at")
     chosen = _load_chosen_configs(analysis_dir, group, slug)
     if not chosen:
-        return [], empty_raw
+        return [], empty_raw, []
 
     seg_of_user = _segment_of_user(user_groups_dir, dataset, protocol, seg_json_labels)
     configs = _discover_configs(gdir)
     if not configs:
-        return [], empty_raw
+        return [], empty_raw, []
 
     # seg_metric[seg][config][seed] = mean metric, restricted to that segment's users
     seg_metric = {seg: {} for seg in segs}
@@ -173,7 +179,7 @@ def _process_group(payload: tuple) -> tuple:
                         seg_metric[seg].setdefault(config, {})[seed] = float(sub[metric].mean())
     all_seeds = sorted(all_seeds)
 
-    rows, raw = [], {}
+    rows, raw, per_seed_rows = [], {}, []
     for seg in segs:
         oracle = {}
         for t in all_seeds:
@@ -206,6 +212,12 @@ def _process_group(payload: tuple) -> tuple:
             om_rel = sum(others_rel) / len(others_rel)
             diag_abs.append(d_abs); offdiag_abs.append(om_abs); diff_abs.append(om_abs - d_abs)
             diag_rel.append(d_rel); offdiag_rel.append(om_rel); diff_rel.append(om_rel - d_rel)
+            per_seed_rows.append({
+                "group": group, "model": model, "dataset": dataset, "segment": seg,
+                "segment_label": "General" if seg == "general" else seg_json_labels.get(seg, seg),
+                "eval_seed": t, "diag_abs": d_abs, "offdiag_abs": om_abs,
+                "diag_rel_pct": d_rel, "offdiag_rel_pct": om_rel,
+            })
 
         raw[seg] = {"diag_abs": diag_abs, "offdiag_abs": offdiag_abs, "diff_abs": diff_abs,
                    "diag_rel": diag_rel, "offdiag_rel": offdiag_rel, "diff_rel": diff_rel}
@@ -228,7 +240,7 @@ def _process_group(payload: tuple) -> tuple:
             "mean_diff_rel_pct": (sum(diff_rel) / len(diff_rel)) if diff_rel else float("nan"),
             "rank_biserial_rel_pct": rb_rel, "p_rel_pct": p_rel,
         })
-    return rows, raw
+    return rows, raw, per_seed_rows
 
 
 def _table_tex(pooled_rows: list, alpha: float) -> str:
@@ -285,7 +297,9 @@ def main() -> int:
     pooled_path = out_dir / "segment_crossregret_pooled.csv"
     wide_path = out_dir / "segment_crossregret_wide.csv"
     tex_path = out_dir / "segment_crossregret_pooled.tex"
-    if skip.already_done(csv_path, pooled_path, wide_path, tex_path, force=args.force):
+    per_seed_path = out_dir / "segment_crossregret_per_seed.csv"
+    if skip.already_done(csv_path, pooled_path, wide_path, tex_path, per_seed_path,
+                         force=args.force):
         print(f"06_build_segment_crossregret_test.py: already computed, skipping ({out_dir})")
         return 0
 
@@ -297,10 +311,12 @@ def main() -> int:
     results = parallel.run_parallel(_process_group, payloads, cfg, use_processes=True,
                                     desc="06_build_segment_crossregret_test.py: per-group raw-metrics scan")
 
-    all_rows = [r for rows, _ in results for r in rows]
+    all_rows = [r for rows, _, _ in results for r in rows]
     if not all_rows:
         raise SystemExit("06_build_segment_crossregret_test.py: no rows produced -- check "
                           "results_dir/analysis_dir/user_groups_dir")
+
+    all_per_seed_rows = [r for _, _, per_seed in results for r in per_seed]
 
     segs_order = seg_slugs + ["general"]
     for seg in segs_order:
@@ -327,12 +343,20 @@ def main() -> int:
             w.writerow({k: r.get(k) for k in fieldnames})
     print(f"wrote {csv_path}")
 
+    per_seed_fieldnames = ["group", "model", "dataset", "segment", "segment_label", "eval_seed",
+                           "diag_abs", "offdiag_abs", "diag_rel_pct", "offdiag_rel_pct"]
+    with open(per_seed_path, "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=per_seed_fieldnames)
+        w.writeheader()
+        w.writerows(all_per_seed_rows)
+    print(f"wrote {per_seed_path}")
+
     # ---- pooled per segment (concatenate raw diag/offdiag/diff across all 12 groups) ----
     pooled_rows = []
     for seg in segs_order:
         raw = {"diag_abs": [], "offdiag_abs": [], "diff_abs": [],
               "diag_rel": [], "offdiag_rel": [], "diff_rel": []}
-        for _, group_raw in results:
+        for _, group_raw, _ in results:
             for k in raw:
                 raw[k].extend(group_raw[seg][k])
         p_abs = dstats.wilcoxon_greater(raw["diff_abs"], min_n)
