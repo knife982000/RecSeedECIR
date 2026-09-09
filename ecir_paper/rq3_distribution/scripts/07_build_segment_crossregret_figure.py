@@ -165,16 +165,13 @@ def main() -> int:
 
     axes[0].set_ylabel(f"Relative regret, {metric} (%)")
 
-    seg_handles = [Patch(facecolor=colors.get(s, "#CCCCCC"), label=segments[s]) for s in seg_slugs]
-    cond_handles = [Patch(facecolor="white", edgecolor="black", alpha=0.85, label="Same-seed"),
-                    Patch(facecolor="white", edgecolor="black", alpha=0.55, hatch="///",
-                         label="Cross-seed")]
-    fig.legend(handles=seg_handles, title="Segment", loc="upper left",
-              bbox_to_anchor=(0.005, 0.995), fontsize=8, title_fontsize=8, framealpha=0.9)
-    fig.legend(handles=cond_handles, title="Selection", loc="upper right",
-              bbox_to_anchor=(0.995, 0.995), fontsize=8, title_fontsize=8, framealpha=0.9)
+    handles = [Patch(facecolor=colors.get(s, "#CCCCCC"), label=segments[s]) for s in seg_slugs] + [
+        Patch(facecolor="white", edgecolor="black", alpha=0.85, label="Same-seed"),
+        Patch(facecolor="white", edgecolor="black", alpha=0.55, hatch="///", label="Cross-seed"),
+    ]
+    fig.legend(handles=handles, loc="upper left", bbox_to_anchor=(0.005, 0.995),
+              fontsize=8, framealpha=0.9)
 
-    fig.suptitle("Same-seed vs. cross-seed regret by user segment", y=1.04)
     fig.tight_layout()
     fig.savefig(out_path, bbox_inches="tight")
     plt.close(fig)
