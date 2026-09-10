@@ -154,23 +154,25 @@ def main() -> int:
                       error_kw=dict(elinewidth=0.6, ecolor="black", alpha=0.8), zorder=2)
 
         ax.set_xticks(x)
-        ax.set_xticklabels(models_in_dataset, fontsize=8)
+        ax.set_xticklabels(models_in_dataset, fontsize=16)
         ax.set_xlim(-0.6, len(models_in_dataset) - 0.4)
         ax.margins(y=0.08)  # headroom so the tallest bar doesn't touch the top spine
         ax.axhline(0, color="black", linewidth=0.5, alpha=0.4)
-        ax.set_title(_stylize_dataset(dataset), fontsize=10, fontweight="bold")
+        ax.set_title(_stylize_dataset(dataset), fontsize=18, fontweight="bold")
+        ax.tick_params(axis="y", labelsize=14)
         ax.grid(axis="y", linewidth=0.4, alpha=0.5)
         for s in ("top", "right"):
             ax.spines[s].set_visible(False)
 
-    axes[0].set_ylabel(f"Relative regret, {metric} (%)")
+    axes[0].set_ylabel(f"Relative regret, {metric} (%)", fontsize=17)
 
     handles = [Patch(facecolor=colors.get(s, "#CCCCCC"), label=segments[s]) for s in seg_slugs] + [
         Patch(facecolor="white", edgecolor="black", alpha=0.85, label="Same-seed"),
         Patch(facecolor="white", edgecolor="black", alpha=0.55, hatch="///", label="Cross-seed"),
     ]
-    fig.legend(handles=handles, loc="upper left", bbox_to_anchor=(0.005, 0.995),
-              fontsize=8, framealpha=0.9)
+    fig.legend(handles=handles, loc="lower center", bbox_to_anchor=(0.5, 1.0),
+              ncol=len(handles), fontsize=16, framealpha=0.9, columnspacing=1.5,
+              handletextpad=0.5)
 
     fig.tight_layout()
     fig.savefig(out_path, bbox_inches="tight")
