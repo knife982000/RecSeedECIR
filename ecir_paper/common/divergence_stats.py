@@ -71,6 +71,18 @@ def spearman_greater(x, y) -> tuple:
     return rho, p
 
 
+def spearman_less(x, y) -> tuple:
+    """One-sided Spearman (rho < 0) -> (rho, p). Mirrors spearman_greater's
+    halving of the two-sided p-value, flipped for the opposite-direction
+    alternative -- used by H10 (rq2_mechanism/scripts/11_build_h10_...py),
+    which expects a negative relationship in both its sub-hypotheses."""
+    rho, p2 = spearman(x, y)
+    if rho != rho:
+        return rho, float("nan")
+    p = p2 / 2 if rho < 0 else 1 - p2 / 2
+    return rho, p
+
+
 def holm(pvals: list) -> list:
     """Holm step-down adjustment; NaNs pass through untouched."""
     import numpy as np

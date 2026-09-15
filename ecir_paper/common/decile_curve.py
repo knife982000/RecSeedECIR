@@ -39,13 +39,20 @@ def load_decile_values(divergence_dir: Path, group: str, filename: str,
 
 def build_figure(groups: list, datasets_in_order: list, group_decile_values: dict,
                  out_path: Path, y_label: str, x_label: str, suptitle: str,
-                 group_name_fn, stylize_dataset) -> None:
+                 group_name_fn, stylize_dataset, x_tick_labels: list | None = None) -> None:
     """group_decile_values: {group: {decile_int: [values across configs]}}.
     One combined figure, one subplot per dataset (shared y-axis), one line
     per model -- the mean across that group's configs at each decile, with
     a light fill between the config-level min/max as a cheap spread
     indicator (not a confidence interval -- configs are not a random
-    sample, so no such interval is claimed)."""
+    sample, so no such interval is claimed).
+
+    x_tick_labels: optional override for the N_DECILES x-axis tick labels
+    (default: the raw 0..9 bin indices) -- e.g. rq2_mechanism's H4 reuses
+    this same bin machinery for list position (1..10) rather than a true
+    decile, where "0" as a label would be misleading; pass
+    [str(i) for i in range(1, 11)] there instead of leaving the native
+    0-indexed decile labels in place."""
     import numpy as np
     import matplotlib
     matplotlib.use("Agg")
@@ -78,6 +85,8 @@ def build_figure(groups: list, datasets_in_order: list, group_decile_values: dic
             ax.fill_between(deciles, lo, hi, color=color, alpha=0.15, linewidth=0)
         ax.set_xlim(-0.3, N_DECILES - 0.7)
         ax.set_xticks(range(N_DECILES))
+        if x_tick_labels is not None:
+            ax.set_xticklabels(x_tick_labels)
         ax.set_xlabel(x_label, fontsize=8)
         ax.set_title(stylize_dataset(dataset), fontsize=10)
         ax.grid(axis="y", linewidth=0.4, alpha=0.5)
