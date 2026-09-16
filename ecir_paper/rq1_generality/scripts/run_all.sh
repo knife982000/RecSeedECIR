@@ -28,6 +28,8 @@ SCRIPTS=(
   05_build_breadth_heatmap.py
   06_copy_cross_test_summary.py
   07_build_profile_length_curve.py
+  08_build_val_test_seed_figure.py
+  09_build_best_config_stability.py
 )
 
 FORCE_ONLY=()
