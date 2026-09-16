@@ -146,9 +146,25 @@ def _load_group(payload: tuple):
     return (model, dataset), configs, per_config, crossing_row
 
 
+def _rank_jitter(values, spread: float):
+    """Deterministic jitter: offsets are evenly spaced across [-spread, spread], assigned by
+    each value's own rank (ascending) among its group -- unlike random jitter, this guarantees
+    the full available width is used every time rather than leaving it to chance whether points
+    happen to cluster. Returns offsets in the SAME order as `values` (not sorted)."""
+    import numpy as np
+    n = len(values)
+    if n <= 1:
+        return np.zeros(n)
+    order = np.argsort(values)
+    ranks = np.empty(n, dtype=int)
+    ranks[order] = np.arange(n)
+    lanes = np.linspace(-spread, spread, n)
+    return lanes[ranks]
+
+
 def _draw_group_panel(ax, configs: list, per_config: dict, rng) -> None:
-    group_gap = 1.0
-    pair_width = 1.6
+    group_gap = 1.1
+    pair_width = 1.8
     x = 0.0
     xticks, xticklabels = [], []
     val_color, test_color = "#e07b39", "#3f7cac"
@@ -166,27 +182,36 @@ def _draw_group_panel(ax, configs: list, per_config: dict, rng) -> None:
         # Same jitter used for a seed's scatter point AND its line endpoint, on each side --
         # this is what keeps the connecting line visually anchored to the actual dot (an
         # earlier version of this figure jittered the points but drew lines from the
-        # un-jittered box-center x, producing a visible line/point misalignment).
-        jitter_v = rng.uniform(-0.08, 0.08, size=len(vals))
-        jitter_t = rng.uniform(-0.08, 0.08, size=len(tests))
+        # un-jittered box-center x, producing a visible line/point misalignment). Rank-based
+        # (not random) so the jitter band's width is always fully used -- random jitter can by
+        # chance cluster several points together even when there's room to spread them.
+        jitter_v = _rank_jitter(vals, 0.24)
+        jitter_t = _rank_jitter(tests, 0.24)
         xv = x_val + jitter_v
         xt = x_test + jitter_t
 
         for i in range(len(seeds)):
-            ax.plot([xv[i], xt[i]], [vals[i], tests[i]], color="0.5", alpha=0.6,
-                    linewidth=0.8, zorder=1)
+            ax.plot([xv[i], xt[i]], [vals[i], tests[i]], color="0.55", alpha=0.35,
+                    linewidth=0.5, zorder=1)
 
-        bp = ax.boxplot([vals, tests], positions=[x_val, x_test], widths=0.55,
+        bp = ax.boxplot([vals, tests], positions=[x_val, x_test], widths=0.6,
                         patch_artist=True, showfliers=False, zorder=2)
         for patch, color in zip(bp["boxes"], (val_color, test_color)):
             patch.set_facecolor(color)
-            patch.set_alpha(0.35)
+            patch.set_alpha(0.30)
+            patch.set_edgecolor("black")
+            patch.set_linewidth(1.1)
         for median in bp["medians"]:
             median.set_color("black")
-            median.set_linewidth(1.2)
+            median.set_linewidth(1.6)
+        for whisker in bp["whiskers"] + bp["caps"]:
+            whisker.set_linewidth(1.0)
+            whisker.set_color("0.2")
 
-        ax.scatter(xv, vals, color=val_color, s=16, zorder=3, edgecolor="white", linewidth=0.3)
-        ax.scatter(xt, tests, color=test_color, s=16, zorder=3, edgecolor="white", linewidth=0.3)
+        ax.scatter(xv, vals, color=val_color, s=6, alpha=0.85, zorder=3,
+                  edgecolor="white", linewidth=0.3)
+        ax.scatter(xt, tests, color=test_color, s=6, alpha=0.85, zorder=3,
+                  edgecolor="white", linewidth=0.3)
 
         xticks.append((x_val + x_test) / 2)
         xticklabels.append(_config_label(config))
