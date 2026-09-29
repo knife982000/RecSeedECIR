@@ -37,6 +37,7 @@ for a in "$@"; do
   [[ "$a" == "--force" ]] && FORCE_ONLY=(--force)
 done
 
+EXTRA_ARGS=("$@")
 LOG_DIR="../output/.run_all_logs"
 mkdir -p "$LOG_DIR"
 
@@ -62,5 +63,38 @@ for i in "${!pids[@]}"; do
     status=1
   fi
 done
+
+# Second stage: 11-20 (per-seed means and regret matrices, the paper's RQ1 figures and tables,
+# and the robustness analyses). They read each other's outputs
+# (11 -> 12, 13, 17, 18, 19; 13 -> 14, 17, 19; 15 -> 16; 17 -> 20), so they run one at a time, in
+# this order, after the first stage. 12 is run with --all, so the per-group anatomy figure is
+# built for all 12 (model, dataset) groups. Run this RQ before rq2_mechanism and rq3_distribution:
+# rq2's 14 and rq3's 13 read 15's training split, rq3's 14 reads 11's regret matrix.
+SEQUENTIAL=(
+  11_build_config_seed_means.py
+  12_build_group_anatomy_figure.py
+  13_build_multiseed_selection.py
+  14_build_selection_summary_figure.py
+  15_build_training_split.py
+  16_build_dataset_table.py
+  17_build_rq1_inference.py
+  18_build_hardware_check.py
+  19_build_matched_population.py
+  20_build_rq1_summary_figure.py
+)
+if [[ "$status" -eq 0 ]]; then
+  for script in "${SEQUENTIAL[@]}"; do
+    log="$LOG_DIR/${script%.py}.log"
+    extra=()
+    [[ "$script" == 12_build_group_anatomy_figure.py ]] && extra=(--all)
+    if python3 "$script" "${extra[@]}" "${EXTRA_ARGS[@]}" >"$log" 2>&1; then
+      echo "OK   $script"
+    else
+      echo "FAIL $script  (see $log)"
+      status=1
+      break
+    fi
+  done
+fi
 
 exit "$status"

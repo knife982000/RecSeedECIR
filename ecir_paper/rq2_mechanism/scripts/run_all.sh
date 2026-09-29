@@ -34,6 +34,7 @@ SCRIPTS=(
   09_build_h9_user_itemset_stability.py
 )
 
+EXTRA_ARGS=("$@")
 LOG_DIR="../output/.run_all_logs"
 mkdir -p "$LOG_DIR"
 
@@ -55,5 +56,30 @@ for i in "${!pids[@]}"; do
     status=1
   fi
 done
+
+# Second stage: 12-16 (the paper's RQ2 figures and tables). 14 reads
+# rq1_generality/output/training_split/ (run rq1_generality/scripts/run_all.sh first); 15 and 16
+# read 14's outputs, so these run one at a time, in this order, after the first stage.
+SEQUENTIAL=(
+  12_build_position_curve_compact.py
+  13_build_mechanism_table.py
+  14_build_list_pass.py
+  15_build_rq2_tests.py
+  16_build_position_figure.py
+)
+if [[ "$status" -eq 0 ]]; then
+  for script in "${SEQUENTIAL[@]}"; do
+    log="$LOG_DIR/${script%.py}.log"
+    extra=()
+    [[ "$script" == 12_build_group_anatomy_figure.py ]] && extra=(--all)
+    if python3 "$script" "${extra[@]}" "${EXTRA_ARGS[@]}" >"$log" 2>&1; then
+      echo "OK   $script"
+    else
+      echo "FAIL $script  (see $log)"
+      status=1
+      break
+    fi
+  done
+fi
 
 exit "$status"

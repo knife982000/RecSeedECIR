@@ -8,14 +8,13 @@ seed's Val point to its own Test point -- so both the val->test generalization g
 slope) and the seed-ranking (in)stability across the split (crossing lines) are visible in one
 figure, at the individual-seed level.
 
-One figure per model (coverage.models), one panel per dataset (coverage.datasets) -- 3-way
-small multiples, same "one panel per dataset" convention 01_build_h1_popularity_persistence.py's
-decile curve uses, just split into separate per-model files here since a single combined 12-panel
-figure gets visually dense once a model's config grid reaches 9-12 entries (NeuMF/SASRec/
-BERT4Rec). Each panel's x-axis holds that group's whole hyperparameter grid, one Val/Test pair
-per config; a config's own name is compressed to a short two-line label (first embedded number,
-then any remaining numbers joined by ';') rather than the raw config string, e.g.
-"mfemb128_mlp256x128" -> "128\\n256;128", BPR's single-number "emb32" -> just "32".
+One figure per (model, dataset) group -- a single panel each, not small multiples, so the
+dataset/model identity lives entirely in the filename rather than in an on-figure title (no
+title is drawn on the plot itself; a caption in the paper is expected to name the group). Each
+figure's x-axis holds that group's whole hyperparameter grid, one Val/Test pair per config; a
+config's own name is compressed to a short two-line label (first embedded number, then any
+remaining numbers joined by ';') rather than the raw config string, e.g. "mfemb128_mlp256x128"
+-> "128\\n256;128", BPR's single-number "emb32" -> just "32".
 
 Reads results/{group}/{config}/summary_{config}.jsonl directly (one JSON record per seed,
 written by run_seeds.py; each record already carries both best_valid_result and test_result,
@@ -30,9 +29,18 @@ numerator and denominator, out of the C(10,2)=45 seed pairs per config), average
 group's configs into one crossing percentage per group. 0% would mean Val perfectly preserves
 the Test seed ranking; 50% is chance level.
 
+Produces BOTH a multi-panel and a single-panel version of the same underlying figure, per
+model: the multi-panel version (one panel per dataset, dataset name drawn as each panel's
+title) for a compact overview per model, and single-panel versions (one per (model, dataset)
+group, untitled -- the group identity lives only in the filename) for cases needing one group's
+figure in isolation (e.g. a paper figure sized to a single column).
+
 Output:
-  val_test_seed_{model}.pdf   one figure per model in coverage.models, one panel per dataset
-  val_test_crossing.csv       one row per group: n_configs, mean_crossing_pct (see above)
+  val_test_seed_{model}.pdf             multi-panel: one figure per model, one titled panel
+                                        per dataset
+  val_test_seed_{model}_{dataset}.pdf   single-panel: one untitled figure per (model, dataset)
+                                        group
+  val_test_crossing.csv                 one row per group: n_configs, mean_crossing_pct (above)
 
 Usage:
     python3 08_build_val_test_seed_figure.py
@@ -225,8 +233,35 @@ def _draw_group_panel(ax, configs: list, per_config: dict, rng) -> None:
     ax.grid(axis="y", linewidth=0.4, alpha=0.5)
 
 
+def _build_single_figure(configs: list, per_config: dict, metric: str, out_path: Path) -> None:
+    """One (model, dataset) group -> one untitled, single-panel figure. The group's identity
+    (model, dataset) is conveyed only by out_path's filename, never drawn on the plot -- see
+    module docstring."""
+    import numpy as np
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from matplotlib.patches import Patch
+
+    fig, ax = plt.subplots(figsize=(5.2, 4.0))
+    rng = np.random.default_rng(0)  # fixed seed: reruns reproduce the same jitter/figure
+
+    _draw_group_panel(ax, configs, per_config, rng)
+    ax.set_ylabel(metric, fontsize=9)
+
+    val_color, test_color = "#e07b39", "#3f7cac"
+    ax.legend(handles=[Patch(facecolor=val_color, alpha=0.35, label="Val"),
+                       Patch(facecolor=test_color, alpha=0.35, label="Test")],
+             loc="best", fontsize=9)
+    fig.tight_layout()
+    fig.savefig(out_path)
+    plt.close(fig)
+
+
 def _build_model_figure(model: str, datasets: list, loaded: dict, metric: str,
                         out_path: Path) -> None:
+    """One model -> one figure, one panel per dataset, each panel titled with the dataset
+    name (unlike _build_single_figure, which draws no title at all)."""
     import numpy as np
     import matplotlib
     matplotlib.use("Agg")
@@ -274,7 +309,10 @@ def main() -> int:
 
     out_dir = cfg.out_dir("rq1", "val_test_seed")
     csv_path = out_dir / "val_test_crossing.csv"
-    out_paths = [out_dir / f"val_test_seed_{model}.pdf" for model in models] + [csv_path]
+    out_paths = ([out_dir / f"val_test_seed_{model}.pdf" for model in models]
+                + [out_dir / f"val_test_seed_{model}_{dataset}.pdf"
+                   for model in models for dataset in datasets]
+                + [csv_path])
     if skip.already_done(*out_paths, force=args.force):
         print(f"08_build_val_test_seed_figure.py: already computed, skipping ({out_dir})")
         return 0
@@ -294,6 +332,15 @@ def main() -> int:
         out_path = out_dir / f"val_test_seed_{model}.pdf"
         _build_model_figure(model, datasets, loaded, metric, out_path)
         print(f"wrote {out_path}")
+
+        for dataset in datasets:
+            entry = loaded.get((model, dataset))
+            if not entry or not entry[0]:
+                continue
+            configs, per_config = entry
+            single_path = out_dir / f"val_test_seed_{model}_{dataset}.pdf"
+            _build_single_figure(configs, per_config, metric, single_path)
+            print(f"wrote {single_path}")
 
     import csv
     with open(csv_path, "w", newline="") as f:

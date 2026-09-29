@@ -60,4 +60,31 @@ EXTRA_ARGS=("$@")
 run_batch "${SCRIPTS[@]}"
 run_batch "${SCRIPTS_AFTER[@]}"
 
+# Third stage: 11-16 (the paper's RQ3 figures and tables on training-profile groups). 13 reads
+# rq1_generality/output/training_split/, 14 reads rq1_generality/output/seed_means/, 15 reads
+# rq2_mechanism/output/list_pass/ (run the rq1 and rq2 run_all.sh first); 14-16 read 13's groups,
+# so these run one at a time, in this order, after the first two stages.
+SEQUENTIAL=(
+  11_build_segment_figure_compact.py
+  12_build_segment_crossregret_table.py
+  13_build_training_profile_groups.py
+  14_build_group_regret.py
+  15_build_group_stability.py
+  16_build_group_outputs.py
+)
+if [[ "$status" -eq 0 ]]; then
+  for script in "${SEQUENTIAL[@]}"; do
+    log="$LOG_DIR/${script%.py}.log"
+    extra=()
+    [[ "$script" == 12_build_group_anatomy_figure.py ]] && extra=(--all)
+    if python3 "$script" "${extra[@]}" "${EXTRA_ARGS[@]}" >"$log" 2>&1; then
+      echo "OK   $script"
+    else
+      echo "FAIL $script  (see $log)"
+      status=1
+      break
+    fi
+  done
+fi
+
 exit "$status"
