@@ -298,6 +298,7 @@ ecir_paper/rq2_mechanism/output
 ecir_paper/rq2_mechanism/output_test
 ecir_paper/rq3_distribution/output
 ecir_paper/rq3_distribution/output_test
+ecir_paper/paper_assets
 
 # Local tooling / generated docs
 .claude/

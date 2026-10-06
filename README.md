@@ -17,6 +17,7 @@ dataset_conf/                 RecBole YAML configs per dataset (split strategy, 
 model_hyper/                  Hyperparameter grid search spaces per model (lists of values)
 config/                       Generated per-trial configs (output of gen_configs.py, git-ignored)
 supplementary_results/        Relevant results for the paper.
+ecir_paper/                   Scripts that build every table, figure and number of the ECIR paper (see ecir_paper/README.md)
 
 gen_configs.py                Generate config/ from dataset_conf × model_hyper Cartesian product
 run_seeds.py                  Run one (model, dataset, hyperparameter config) × N seeds
@@ -126,6 +127,15 @@ All outputs land under `results/{model}_{dsname}_{confname}/{run_name}/`.
 | `ground_truth.csv` | Test ground truth (shared across seeds) |
 | `ground_truth_val.csv` | Validation ground truth |
 | `summary_{run_name}.jsonl` | One JSON record per seed: metrics, elapsed time, GPU, hostname; includes `error`/`traceback` on failure |
+
+---
+
+## Reproducing the ECIR paper
+
+The paper's tables, figures and in-text numbers are built by the scripts in
+[`ecir_paper/`](ecir_paper/). Run them after the experiments and the analyses below.
+[`ecir_paper/README.md`](ecir_paper/README.md) explains how to rebuild and check them. It also
+maps each section, figure and table of the paper to the script that produces it.
 
 ---
 
