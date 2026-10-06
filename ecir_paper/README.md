@@ -1,13 +1,7 @@
 # ecir_paper/
 
 Scripts that produce every table, figure and in-text number of the ECIR paper
-*Rolling the Dice Unevenly* (`paper/main.tex`). Only the scripts the paper needs are kept. Older
-exploratory analyses are in the git history.
-
-Nothing here retrains a model. All scripts read the repo's existing outputs (`results/`,
-`dataset/`, `dataset_conf/`, `user_groups/`, `analysis/`, `sim_analysis/`, and the repo-root
-`crossregret_test.py`) and write only under `ecir_paper/`. Everything runs inside `recseed.sif`.
-If numpy, pandas or scipy are missing, `common/pyenv.py` re-executes the script inside the image.
+*Rolling the Dice Unevenly* (`paper/main.tex`). Only the scripts the paper needs are kept. 
 
 ## Layout
 
@@ -93,16 +87,8 @@ Table 2 and Table 4, and the list-stability claims come from Sec. 5 and 6.
 | Hyp. `hyp:profile_regret` text: per-pair tests (9 of 12 reversed, 12 of 12, 10 of 12, Holm over 36) | `extra_test/r3_statistics/scripts/03_build_h6_test.py` (reads rq3 09's `h1_regret_paired.csv`) | `../extra_test/r3_statistics/output/h6/` |
 | Table 5 (`tab:rq3_hypothesis`, `tables/rq3_hypothesis.tex`), Hyp. `hyp:profile_stability` | [`09_build_segment_trend_tests.py`](rq3_distribution/scripts/09_build_segment_trend_tests.py) | `segment_trend_tests/segment_trend_pairwise.csv` |
 
-### Sec. 7 Conclusions
 
-The conclusions summarise Sec. 4–6 and use no new numbers.
-
-### Not used directly by the paper
-
-[`06_build_h6_user_traits.py`](rq2_mechanism/scripts/06_build_h6_user_traits.py) is kept only because `extra_test/r3_statistics/scripts/02_build_h5_per_pair.py` reads its
-`user_stability/` output. `extra_test/` also reads rq1 11 and 17 and rq3 06 and 09.
-
-### Collecting and checking
+### Collecting
 
 [`build_paper_assets.py`](build_paper_assets.py) writes the five tables in the paper's layout to
 `paper_assets/tables/` and copies the six figures to `paper_assets/figures/`. It also writes
