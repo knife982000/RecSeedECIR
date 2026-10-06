@@ -66,7 +66,7 @@ done
 
 # Second stage: 11-21 (per-seed means and regret matrices, the paper's RQ1 figures and tables,
 # and the robustness analyses). They read each other's outputs
-# (11 -> 12, 13, 17, 18, 19; 13 -> 14, 17, 19; 15 -> 16; 17 -> 20), so they run one at a time, in
+# (11 -> 12, 13, 17, 18, 19, 23, 24; 13 -> 14, 17, 19; 15 -> 16, 23, 24; 17 -> 20), so they run one at a time, in
 # this order, after the first stage. 12 is run with --all, so the per-group anatomy figure is
 # built for all 12 (model, dataset) groups. Run this RQ before rq2_mechanism and rq3_distribution:
 # rq2's 14 and rq3's 13 read 15's training split, rq3's 14 reads 11's regret matrix.
@@ -83,6 +83,8 @@ SEQUENTIAL=(
   20_build_rq1_summary_figure.py
   21_build_list_agreement_overview.py
   22_build_allseed_selection.py
+  23_build_absolute_table.py
+  24_build_degeneracy.py
 )
 if [[ "$status" -eq 0 ]]; then
   for script in "${SEQUENTIAL[@]}"; do
