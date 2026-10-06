@@ -38,6 +38,7 @@ import argparse
 import csv
 import sys
 from pathlib import Path
+from math import trunc
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))  # ecir_paper/
 from common import config as cfgmod                            # noqa: E402
@@ -120,7 +121,20 @@ def main() -> int:
     if len(datasets_in_order) == 1:
         axes = [axes]
 
+    # min_val = 1
+    # max_val = 0
+    # for values in jacc_by_group_seg.values():
+    #     min_val = min(min_val, *values)
+    #     max_val = max(max_val, *values)
+    # for values in ao_by_group_seg.values():
+    #     min_val = min(min_val, *values)
+    #     max_val = max(max_val, *values)
+    # min_val = trunc(min_val * 10) / 10
+    # max_val = trunc(max_val * 10) / 10 + 0.1
     for ax, dataset in zip(axes, datasets_in_order):
+        min_val = 1
+        max_val = 0
+        
         models_in_dataset = models_per_dataset[dataset]
         x = list(range(len(models_in_dataset)))
         for si, seg in enumerate(seg_slugs):
@@ -137,6 +151,8 @@ def main() -> int:
                     bx = xi + offset
                     xs.append(bx)
                     if vals:
+                        min_val = min(min_val, *vals)
+                        max_val = max(max_val, *vals)
                         means.append(float(np.mean(vals)))
                         sds.append(float(np.std(vals, ddof=1)) if len(vals) > 1 else 0.0)
                         jitter = rng.uniform(-bar_w * 0.28, bar_w * 0.28, size=len(vals))
@@ -157,6 +173,9 @@ def main() -> int:
         ax.set_title(_stylize_dataset(dataset), fontsize=18, fontweight="bold")
         ax.tick_params(axis="y", labelsize=14)
         ax.grid(axis="y", linewidth=0.4, alpha=0.5)
+        min_val = trunc(min_val * 100) / 100
+        max_val = trunc(max_val * 100) / 100 + 0.01
+        ax.set_ylim(min_val, max_val)
         for s in ("top", "right"):
             ax.spines[s].set_visible(False)
 

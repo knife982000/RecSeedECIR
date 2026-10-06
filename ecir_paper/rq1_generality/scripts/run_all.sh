@@ -64,7 +64,7 @@ for i in "${!pids[@]}"; do
   fi
 done
 
-# Second stage: 11-20 (per-seed means and regret matrices, the paper's RQ1 figures and tables,
+# Second stage: 11-21 (per-seed means and regret matrices, the paper's RQ1 figures and tables,
 # and the robustness analyses). They read each other's outputs
 # (11 -> 12, 13, 17, 18, 19; 13 -> 14, 17, 19; 15 -> 16; 17 -> 20), so they run one at a time, in
 # this order, after the first stage. 12 is run with --all, so the per-group anatomy figure is
@@ -81,6 +81,8 @@ SEQUENTIAL=(
   18_build_hardware_check.py
   19_build_matched_population.py
   20_build_rq1_summary_figure.py
+  21_build_list_agreement_overview.py
+  22_build_allseed_selection.py
 )
 if [[ "$status" -eq 0 ]]; then
   for script in "${SEQUENTIAL[@]}"; do

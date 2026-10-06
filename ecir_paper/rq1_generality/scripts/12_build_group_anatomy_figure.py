@@ -101,17 +101,17 @@ def _rcparams(plt) -> None:
 def _legend_handles():
     from matplotlib.patches import Patch
     return [Patch(facecolor=VAL_COLOR, alpha=0.45, label="Validation"),
-            Patch(facecolor=TEST_COLOR, alpha=0.45, hatch="////", edgecolor="black",
-                  linewidth=0.4, label="Test (hatched)")]
+            Patch(facecolor=TEST_COLOR, alpha=0.45, label="Test")]
 
 
-def _draw_boxes(ax, model: str, means: list, regret: list) -> None:
+def _draw_boxes(ax, model: str, dataset: str, means: list, regret: list) -> None:
     """Panel (a): per-seed validation/test NDCG@10 per configuration, validation win counts."""
     import matplotlib.ticker
     configs = sorted({r["config"] for r in means}, key=_config_sort_key)
     per = {c: {int(r["seed"]): (float(r["val"]), float(r["test"]))
                for r in means if r["config"] == c} for c in configs}
     wins = Counter(r["chosen_config"] for r in regret if r["sel_seed"] == r["eval_seed"])
+    print(f"12_build_group_anatomy_figure.py: {model}/{dataset} win counts: {dict(wins)}")
     x, gap, width = 0.0, 1.0, 1.25
     xticks, xlabels = [], []
     top = max(max(v, t) for c in configs for v, t in per[c].values())
@@ -122,29 +122,29 @@ def _draw_boxes(ax, model: str, means: list, regret: list) -> None:
         xv = x + _rank_jitter(vals, 0.2)
         xt = x + width + _rank_jitter(tests, 0.2)
         for i in range(len(seeds)):
-            ax.plot([xv[i], xt[i]], [vals[i], tests[i]], color="0.35", alpha=0.55, lw=0.5,
-                    zorder=1)
-        bp = ax.boxplot([vals, tests], positions=[x, x + width], widths=0.55, patch_artist=True,
+            ax.plot([xv[i], xt[i]], [vals[i], tests[i]], color="0", alpha=0.55, lw=0.1)
+                    #zorder=1)#0.55
+        bp = ax.boxplot([vals, tests], positions=[x, x + width], widths=1.5, patch_artist=True,
                         showfliers=False, zorder=2)
-        for patch, color, hatch in zip(bp["boxes"], (VAL_COLOR, TEST_COLOR), (None, "////")):
-            patch.set(facecolor=color, alpha=0.35, edgecolor="black", linewidth=0.6, hatch=hatch)
+        for patch, color, hatch in zip(bp["boxes"], (VAL_COLOR, TEST_COLOR), (None, None)):
+            patch.set(facecolor=color, alpha=0.35, edgecolor="black", linewidth=0.1, hatch=hatch)
         for line in bp["medians"]:
-            line.set(color="black", linewidth=0.9)
+            line.set(color="black", linewidth=0.2)
         for line in bp["whiskers"] + bp["caps"]:
-            line.set(color="0.25", linewidth=0.6)
-        ax.scatter(xv, vals, s=3, color=VAL_COLOR, zorder=3, linewidths=0)
-        ax.scatter(xt, tests, s=3, color=TEST_COLOR, zorder=3, linewidths=0)
-        ax.text(x + width / 2, top * 1.001, str(wins.get(c, 0)), ha="center", va="bottom",
-                fontsize=7, fontweight="bold" if wins.get(c, 0) else "normal",
-                color="black" if wins.get(c, 0) else "0.6")
+            line.set(color="0.25", linewidth=0.2)
+        ax.scatter(xv, vals, s=.5, color=VAL_COLOR, zorder=3, linewidths=0)
+        ax.scatter(xt, tests, s=.5, color=TEST_COLOR, zorder=3, linewidths=0)
+        #ax.text(x + width / 2, top * 1.001, str(wins.get(c, 0)), ha="center", va="bottom",
+        #        fontsize=7, fontweight="bold" if wins.get(c, 0) else "normal",
+        #        color="black" if wins.get(c, 0) else "0.6")
         xticks.append(x + width / 2)
         xlabels.append(_config_label(c, model))
         x += width + gap + 0.3
     ax.set_xticks(xticks)
     ax.set_xticklabels(xlabels)
-    ax.set_xlabel(X_LABELS.get(model, "Configuration"), labelpad=1.5)
-    ax.set_ylabel("NDCG@10", labelpad=1.5)
-    ax.tick_params(length=2, pad=1.5)
+    ax.set_xlabel(X_LABELS.get(model, "Configuration"), labelpad=1.5, size=5)
+    ax.set_ylabel("NDCG@10", labelpad=1.5, size=5)
+    ax.tick_params(length=2, pad=1.5, labelsize=5)
     ax.grid(axis="y", linewidth=0.35, alpha=0.6)
     ymin, ymax = ax.get_ylim()
     ax.set_ylim(ymin, ymax + (ymax - ymin) * 0.08)
@@ -190,9 +190,9 @@ def _build(model: str, dataset: str, means: list, regret: list, out_path: Path) 
     _rcparams(plt)
     fig = plt.figure(figsize=(TEXTWIDTH_IN, 1.9))
     ax = fig.add_axes((0.105, 0.25, 0.525, 0.62))
-    _draw_boxes(ax, model, means, regret)
+    _draw_boxes(ax, model, dataset, means, regret)
     fig.legend(handles=_legend_handles(), loc="upper left", bbox_to_anchor=(0.16, 1.0),
-               frameon=False, ncol=2, handlelength=1.2, columnspacing=1.0)
+               frameon=False, ncol=2, handlelength=1.2, columnspacing=1.0, fontsize=5)
     fig.text(0.005, 0.965, "(a)", fontsize=7.5, fontweight="bold", va="top")
     hax = fig.add_axes((0.70, 0.25, 0.215, 0.62))
     cax = fig.add_axes((0.925, 0.25, 0.013, 0.62))
@@ -220,9 +220,9 @@ def _build_panels(model: str, dataset: str, means: list, regret: list, out_dir: 
     w = PANEL_A_W_IN
     fig = plt.figure(figsize=(w, h))
     ax = fig.add_axes((0.46 / w, ax_bottom, (w - 0.46 - 0.05) / w, ax_height))
-    _draw_boxes(ax, model, means, regret)
+    _draw_boxes(ax, model, dataset, means, regret)
     fig.legend(handles=_legend_handles(), loc="upper center", bbox_to_anchor=(0.55, 1.0),
-               frameon=False, ncol=2, handlelength=1.2, columnspacing=1.0)
+               frameon=False, ncol=2, handlelength=1.2, columnspacing=1.0, fontsize=5)
     path_a = out_dir / f"anatomy_{model}_{dataset}_a.pdf"
     fig.savefig(path_a)
     plt.close(fig)
