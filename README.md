@@ -18,8 +18,6 @@ model_hyper/                  Hyperparameter grid search spaces per model (lists
 config/                       Generated per-trial configs (output of gen_configs.py, git-ignored)
 supplementary_results/        Relevant results for the paper.
 
-supplementary_material.pdf    Supplementary material
-
 gen_configs.py                Generate config/ from dataset_conf × model_hyper Cartesian product
 run_seeds.py                  Run one (model, dataset, hyperparameter config) × N seeds
 
