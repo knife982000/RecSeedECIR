@@ -1,0 +1,134 @@
+#!/usr/bin/env python3
+"""ecir_paper/rq1_generality/scripts/23_build_absolute_table.py — absolute test NDCG@10 of every
+model-dataset pair (mean +- SD over the ten seeds), so that relative regret can be read against the
+level it is relative to.
+
+Per pair (from 11_build_config_seed_means.py's config_seed_means.csv):
+  selected      the per-seed validation winner c*(s, V), scored on seed s's test split: the number a
+                single-seed paper reports (mean +- SD over s)
+  best_mean     the configuration with the best mean validation NDCG@10 over seeds, mean +- SD of
+                its test score over seeds
+  config range  min / max over configurations of the mean test NDCG@10
+  n_units       evaluation units (15_build_training_split.py's split_summary.csv): test users for
+                BPR/NeuMF (per-user protocol), test predictions for SASRec/BERT4Rec
+                (per-prediction protocol)
+
+The two protocols evaluate different units (users vs. test interactions) and different user sets,
+so NDCG@10 values are comparable within a family (BPR/NeuMF, SASRec/BERT4Rec), not across.
+
+Output (ecir_paper/rq1_generality/output/absolute/):
+  absolute_ndcg.csv   one row per pair: protocol, n units, selected / best_mean mean +- SD,
+                      configuration range
+  absolute_ndcg.tex   LaTeX tabular
+
+Usage:
+    python3 23_build_absolute_table.py
+    python3 23_build_absolute_table.py --force
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import sys
+from collections import defaultdict
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))  # ecir_paper/
+from common import config as cfgmod                              # noqa: E402
+from common import pyenv                                         # noqa: E402
+from common import skip                                          # noqa: E402
+from common.dataset_stats import DATASET_LABELS                  # noqa: E402
+
+
+def _bind_paths(cfg) -> None:
+    """Input/output locations under cfg.paths["rq{1,2,3}_out_dir"] (ecir_paper/<rq>/output
+    with config.yaml, <rq>/output_test with config_test.yaml). Called once at import with the
+    default config and again in main() with the --config actually used."""
+    global MEANS_PATH, SPLIT_SUMMARY, OUT_DIR
+    MEANS_PATH = cfg.out_dir("rq1") / "seed_means" / "config_seed_means.csv"
+    SPLIT_SUMMARY = cfg.out_dir("rq1") / "training_split" / "split_summary.csv"
+    OUT_DIR = cfg.out_dir("rq1") / "absolute"
+
+
+_bind_paths(cfgmod.load())
+
+SEQUENTIAL = {"SASRec", "BERT4Rec"}
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[1])
+    cfgmod.add_config_arg(ap)
+    skip.add_force_arg(ap)
+    args = ap.parse_args()
+
+    cfg = cfgmod.load(args.config)
+    _bind_paths(cfg)
+    csv_path, tex_path = OUT_DIR / "absolute_ndcg.csv", OUT_DIR / "absolute_ndcg.tex"
+    if skip.already_done(csv_path, tex_path, force=args.force):
+        print(f"23_build_absolute_table.py: already computed, skipping ({OUT_DIR})")
+        return 0
+    pyenv.ensure(["numpy"], cfg)
+    import numpy as np
+
+    means = defaultdict(lambda: defaultdict(dict))
+    with open(MEANS_PATH) as f:
+        for r in csv.DictReader(f):
+            means[r["group"]][r["config"]][int(r["seed"])] = (float(r["val"]), float(r["test"]))
+    with open(SPLIT_SUMMARY) as f:
+        units = {r["dataset"]: {"per_user": int(r["test_users_general"]),
+                                "per_prediction": int(r["test_rows_seq"])}
+                 for r in csv.DictReader(f)}
+
+    rows = []
+    for (model, dataset, protocol) in cfgmod.discover_groups(cfg):
+        cs = means.get(cfgmod.group_name(model, dataset, protocol))
+        if not cs:
+            continue
+        proto = "per_prediction" if model in SEQUENTIAL else "per_user"
+        configs = sorted(cs)
+        seeds = sorted(set.intersection(*(set(cs[c]) for c in configs)))
+        sel = [cs[max(configs, key=lambda c: (cs[c][s][0], c))][s][1] for s in seeds]
+        bm = max(configs, key=lambda c: (np.mean([cs[c][s][0] for s in seeds]), c))
+        bm_t = [cs[bm][s][1] for s in seeds]
+        cmeans = [float(np.mean([cs[c][s][1] for s in seeds])) for c in configs]
+        rows.append({
+            "model": model, "dataset": dataset, "protocol": proto,
+            "n_units": units.get(dataset, {}).get(proto, ""),
+            "n_seeds": len(seeds), "n_configs": len(configs),
+            "selected_mean": float(np.mean(sel)), "selected_sd": float(np.std(sel, ddof=1)),
+            "best_mean_config": bm, "best_mean_mean": float(np.mean(bm_t)),
+            "best_mean_sd": float(np.std(bm_t, ddof=1)),
+            "config_min": min(cmeans), "config_max": max(cmeans),
+        })
+
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    with open(csv_path, "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=list(rows[0]))
+        w.writeheader()
+        w.writerows(rows)
+
+    lines = ["% auto-generated by ecir_paper/rq1_generality/scripts/23_build_absolute_table.py",
+             "\\begin{tabular}{llrccc}", "\\toprule",
+             "Dataset & Model & Units & Selected (mean$\\pm$SD) & Best mean config.\\ (mean$\\pm$SD) "
+             "& Config.\\ range \\\\", "\\midrule"]
+    for ds in dict.fromkeys(r["dataset"] for r in rows):
+        first = True
+        for r in [r for r in rows if r["dataset"] == ds]:
+            unit = (f"{r['n_units']:,}" if r["n_units"] != "" else "--") + \
+                ("$^{p}$" if r["protocol"] == "per_prediction" else "")
+            lines.append(f"{DATASET_LABELS.get(ds, ds) if first else ''} & {r['model']} & {unit} & "
+                         f"{r['selected_mean']:.4f}$\\pm${r['selected_sd']:.4f} & "
+                         f"{r['best_mean_mean']:.4f}$\\pm${r['best_mean_sd']:.4f} & "
+                         f"{r['config_min']:.4f}--{r['config_max']:.4f} \\\\")
+            first = False
+        lines.append("\\addlinespace[2pt]")
+    lines[-1] = "\\bottomrule"
+    lines.append("\\end{tabular}")
+    tex_path.write_text("\n".join(lines) + "\n")
+    print(f"wrote {csv_path}\nwrote {tex_path}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
